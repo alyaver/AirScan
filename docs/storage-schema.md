@@ -105,8 +105,13 @@ duplicate scan ID is rejected for the active writer, and the existing temporary
 file remains unchanged.
 
 Temporary files are intentionally retained when the writer stops unexpectedly.
-No live-monitoring code constructs this writer yet, so running the application
-without a future recording workflow still creates no session files.
+The recording session coordinator constructs this writer only after an explicit
+start request with an approved label and an active scanning connection. Live
+monitoring alone still does not create session files; stop/finalization and
+user-facing controls are separate workflow tasks. The recording coordinator
+stops at a serialized scan boundary, finalizes the active writer, and clears its
+active references only after the final file is atomically published. If
+finalization fails, it preserves the temporary session artifact for recovery.
 
 Calling `TemporarySessionWriter.finalize()` creates finalized metadata with an
 end timestamp, elapsed whole-second duration, persisted scan count, unique BSSID

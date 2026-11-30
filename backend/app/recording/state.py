@@ -144,6 +144,21 @@ class RecordingStateMachine:
                 f"Cannot {operation} while recording state is {self._state.value}."
             )
 
+    def require_recording(self) -> RecordingStateDetails:
+        """Return the active snapshot only while observations may be recorded."""
+
+        with self._lock:
+            self._require_state(RecordingState.RECORDING, "record a scan")
+            return self._details_unlocked()
+
+    def active_recording(self) -> RecordingStateDetails | None:
+        """Return the active identity, or ``None`` outside the recording state."""
+
+        with self._lock:
+            if self._state is not RecordingState.RECORDING:
+                return None
+            return self._details_unlocked()
+
     def _require_in_progress(self, operation: str) -> None:
         if self._state not in {
             RecordingState.STARTING,

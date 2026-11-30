@@ -27,9 +27,15 @@ and publishes it through REST and WebSocket endpoints. The dashboard receives
 live updates through the Vite WebSocket proxy and displays serial/device state,
 recording state, and nearby Wi-Fi networks.
 
-Recording controls are not implemented. The backend includes opt-in master
-JSONL and temporary-session writers for a later recording workflow, but live
-monitoring never invokes them and does not create scan-data files.
+User-facing recording controls are not implemented yet. The backend now has an
+explicit, opt-in session-start coordinator that validates the session label,
+creates one active session with a UUID4 identity, initializes the recoverable
+temporary session writer, and routes later accepted observations to both the
+active session and master JSONL writers. It can also stop at a serialized scan
+boundary and atomically finalize the session without closing the serial device.
+Live monitoring remains independent and never starts recording by itself.
+HTTP/dashboard controls and interruption recovery are implemented in later
+recording tasks.
 
 ## Run the local application
 
