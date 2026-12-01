@@ -1,4 +1,6 @@
 const HEALTH_ENDPOINT = "/api/health";
+const RECORDING_ENDPOINT = "/api/recording";
+const RECORDING_START_ENDPOINT = "/api/recording/start";
 
 export async function getBackendHealth(fetchImpl = fetch) {
   const response = await fetchImpl(HEALTH_ENDPOINT, {
@@ -18,4 +20,37 @@ export async function getBackendHealth(fetchImpl = fetch) {
   }
 
   return payload;
+}
+
+async function readRecordingResponse(response) {
+  const payload = await response.json();
+
+  if (!response.ok) {
+    throw new Error(payload.detail ?? `Recording request failed with status ${response.status}.`);
+  }
+
+  return payload;
+}
+
+export async function getRecordingStatus(fetchImpl = fetch) {
+  const response = await fetchImpl(RECORDING_ENDPOINT, {
+    headers: {
+      Accept: "application/json",
+    },
+  });
+
+  return readRecordingResponse(response);
+}
+
+export async function startRecording({ label, notes }, fetchImpl = fetch) {
+  const response = await fetchImpl(RECORDING_START_ENDPOINT, {
+    method: "POST",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ label, notes }),
+  });
+
+  return readRecordingResponse(response);
 }

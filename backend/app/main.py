@@ -13,6 +13,8 @@ from pydantic import BaseModel, Field
 
 from app.config import Settings, get_settings
 from app.live.events import LiveEventBroker
+from app.recording.session import RecordingSessionCoordinator, RecordingUnavailableError
+from app.recording.state import InvalidRecordingTransitionError, RecordingState
 from app.serial.manager import (
     SerialConnectionDetails,
     SerialConnectionError,
@@ -21,6 +23,7 @@ from app.serial.manager import (
 )
 from app.serial.protocol import NetworkObservation, ProtocolParser
 from app.serial.state import ConnectionState, ConnectionStateTracker
+from app.storage.models import SessionLabel, SessionMetadata
 
 
 class HealthResponse(BaseModel):
@@ -123,6 +126,23 @@ class LiveScanResponse(BaseModel):
     error: str | None
 
 
+class RecordingStartRequest(BaseModel):
+    """User-selected metadata for one explicitly started recording session."""
+
+    label: SessionLabel
+    notes: str = ""
+
+
+class RecordingStatusResponse(BaseModel):
+    """Current recording lifecycle and active metadata, independent of live scans."""
+
+    state: RecordingState
+    session_id: str | None
+    started_at: datetime | None
+    detail: str | None
+    metadata: SessionMetadata | None
+
+
 def _live_event_payload(
     event_type: str,
     connection_state: ConnectionStateTracker,
@@ -146,6 +166,7 @@ def create_app(
     protocol_parser: ProtocolParser | None = None,
     connection_state: ConnectionStateTracker | None = None,
     live_event_broker: LiveEventBroker | None = None,
+    recording_coordinator: RecordingSessionCoordinator | None = None,
 ) -> FastAPI:
     """Create the local AirScan API application."""
 
@@ -179,6 +200,10 @@ def create_app(
     application.state.settings = resolved_settings
     application.state.connection_state = connection_state or ConnectionStateTracker()
     application.state.live_event_broker = live_event_broker or LiveEventBroker()
+    application.state.recording_coordinator = recording_coordinator or RecordingSessionCoordinator(
+        resolved_settings.data_dir,
+        application.state.connection_state,
+    )
 
     def publish_live_event(
         event_type: str,
@@ -211,6 +236,36 @@ def create_app(
             host=resolved_settings.host,
             port=resolved_settings.port,
         )
+
+    @application.get(
+        "/api/recording",
+        response_model=RecordingStatusResponse,
+        tags=["recording"],
+    )
+    def recording_status() -> RecordingStatusResponse:
+        """Return recording state and active metadata without changing recording."""
+
+        coordinator: RecordingSessionCoordinator = application.state.recording_coordinator
+        details = coordinator.state_machine.details()
+        return RecordingStatusResponse(**details.__dict__, metadata=coordinator.metadata)
+
+    @application.post(
+        "/api/recording/start",
+        response_model=RecordingStatusResponse,
+        status_code=status.HTTP_201_CREATED,
+        tags=["recording"],
+    )
+    def start_recording(request: RecordingStartRequest) -> RecordingStatusResponse:
+        """Persist approved label and optional notes when a recording session starts."""
+
+        coordinator: RecordingSessionCoordinator = application.state.recording_coordinator
+        try:
+            coordinator.start(request.label, request.notes)
+        except (RecordingUnavailableError, InvalidRecordingTransitionError) as error:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
+
+        details = coordinator.state_machine.details()
+        return RecordingStatusResponse(**details.__dict__, metadata=coordinator.metadata)
 
     @application.get(
         "/api/serial/ports",
