@@ -94,3 +94,37 @@ def test_recording_start_returns_controlled_errors_for_unavailable_or_duplicate_
     assert first_response.status_code == 201
     assert duplicate_response.status_code == 409
     assert duplicate_response.json()["detail"] == "Cannot start recording while recording state is RECORDING."
+
+
+def test_recording_stop_finalizes_an_active_session_without_changing_connection_state(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    start_response = client.post("/api/recording/start", json={"label": "Police Observed"})
+
+    stop_response = client.post("/api/recording/stop")
+
+    assert start_response.status_code == 201
+    assert stop_response.status_code == 200
+    assert stop_response.json() == {
+        "state": "IDLE",
+        "session_id": None,
+        "started_at": None,
+        "detail": None,
+        "metadata": None,
+    }
+    assert client.get("/api/serial/state").json()["state"] == "CONNECTED_IDLE"
+    assert client.get("/api/recording").json() == stop_response.json()
+
+
+def test_recording_stop_rejects_idle_and_duplicate_requests(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+
+    idle_response = client.post("/api/recording/stop")
+    client.post("/api/recording/start", json={"label": "Baseline"})
+    first_stop_response = client.post("/api/recording/stop")
+    duplicate_response = client.post("/api/recording/stop")
+
+    assert idle_response.status_code == 409
+    assert idle_response.json()["detail"] == "Cannot stop recording while recording state is IDLE."
+    assert first_stop_response.status_code == 200
+    assert duplicate_response.status_code == 409
+    assert duplicate_response.json()["detail"] == "Cannot stop recording while recording state is IDLE."

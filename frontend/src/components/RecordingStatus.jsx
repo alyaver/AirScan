@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { getRecordingStatus, startRecording } from "../api/client.js";
+import { getRecordingStatus, startRecording, stopRecording } from "../api/client.js";
 
 const SESSION_LABELS = ["Police Observed", "Baseline", "Unknown"];
 const INITIAL_STATUS = {
@@ -13,8 +13,10 @@ export function RecordingStatus() {
   const [label, setLabel] = useState("");
   const [notes, setNotes] = useState("");
   const [error, setError] = useState(null);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [pendingAction, setPendingAction] = useState(null);
   const isEditable = status.state === "IDLE";
+  const isRecording = status.state === "RECORDING";
+  const isPending = pendingAction !== null;
 
   useEffect(() => {
     let active = true;
@@ -47,7 +49,7 @@ export function RecordingStatus() {
     }
 
     setError(null);
-    setIsSubmitting(true);
+    setPendingAction("start");
     try {
       const nextStatus = await startRecording({ label, notes });
       setStatus(nextStatus);
@@ -56,7 +58,27 @@ export function RecordingStatus() {
     } catch (requestError) {
       setError(requestError.message);
     } finally {
-      setIsSubmitting(false);
+      setPendingAction(null);
+    }
+  }
+
+  async function handleStop() {
+    const previousStatus = status;
+    setError(null);
+    setPendingAction("stop");
+    setStatus((currentStatus) => ({ ...currentStatus, state: "FINALIZING" }));
+    try {
+      const nextStatus = await stopRecording();
+      setStatus(nextStatus);
+      if (nextStatus.state === "IDLE") {
+        setLabel("");
+        setNotes("");
+      }
+    } catch (requestError) {
+      setStatus(previousStatus);
+      setError(requestError.message);
+    } finally {
+      setPendingAction(null);
     }
   }
 
@@ -64,7 +86,9 @@ export function RecordingStatus() {
     <section aria-labelledby="recording-heading">
       <h2 id="recording-heading">Recording status</h2>
       <p data-testid="recording-state">{status.state === "IDLE" ? "Inactive" : status.state}</p>
-      {status.metadata ? (
+      {status.state === "FINALIZING" ? (
+        <p>Finalizing recording session…</p>
+      ) : status.metadata ? (
         <p>
           Recording session <strong>{status.metadata.label}</strong> is active.
         </p>
@@ -79,7 +103,7 @@ export function RecordingStatus() {
               id="recording-label"
               value={label}
               onChange={(event) => setLabel(event.target.value)}
-              disabled={!isEditable || isSubmitting}
+              disabled={!isEditable || isPending}
               required
             >
               <option value="">Select a label</option>
@@ -98,15 +122,20 @@ export function RecordingStatus() {
               id="recording-notes"
               value={notes}
               onChange={(event) => setNotes(event.target.value)}
-              disabled={!isEditable || isSubmitting}
+              disabled={!isEditable || isPending}
               rows="3"
             />
           </label>
         </p>
-        <button type="submit" disabled={!isEditable || isSubmitting}>
-          {isSubmitting ? "Starting recording…" : "Start recording"}
+        <button type="submit" disabled={!isEditable || isPending}>
+          {pendingAction === "start" ? "Starting recording…" : "Start recording"}
         </button>
       </form>
+      {isRecording || status.state === "FINALIZING" ? (
+        <button type="button" onClick={handleStop} disabled={!isRecording || isPending}>
+          {pendingAction === "stop" ? "Finalizing recording…" : "Stop recording"}
+        </button>
+      ) : null}
       {status.metadata ? (
         <dl>
           <div>

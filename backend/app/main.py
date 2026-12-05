@@ -267,6 +267,23 @@ def create_app(
         details = coordinator.state_machine.details()
         return RecordingStatusResponse(**details.__dict__, metadata=coordinator.metadata)
 
+    @application.post(
+        "/api/recording/stop",
+        response_model=RecordingStatusResponse,
+        tags=["recording"],
+    )
+    def stop_recording() -> RecordingStatusResponse:
+        """Finalize the active recording session without stopping live monitoring."""
+
+        coordinator: RecordingSessionCoordinator = application.state.recording_coordinator
+        try:
+            coordinator.stop()
+        except InvalidRecordingTransitionError as error:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
+
+        details = coordinator.state_machine.details()
+        return RecordingStatusResponse(**details.__dict__, metadata=coordinator.metadata)
+
     @application.get(
         "/api/serial/ports",
         response_model=SerialPortsResponse,

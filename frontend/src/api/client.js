@@ -1,6 +1,7 @@
 const HEALTH_ENDPOINT = "/api/health";
 const RECORDING_ENDPOINT = "/api/recording";
 const RECORDING_START_ENDPOINT = "/api/recording/start";
+const RECORDING_STOP_ENDPOINT = "/api/recording/stop";
 
 export async function getBackendHealth(fetchImpl = fetch) {
   const response = await fetchImpl(HEALTH_ENDPOINT, {
@@ -50,6 +51,17 @@ export async function startRecording({ label, notes }, fetchImpl = fetch) {
       "Content-Type": "application/json",
     },
     body: JSON.stringify({ label, notes }),
+  });
+
+  return readRecordingResponse(response);
+}
+
+export async function stopRecording(fetchImpl = fetch) {
+  const response = await fetchImpl(RECORDING_STOP_ENDPOINT, {
+    method: "POST",
+    headers: {
+      Accept: "application/json",
+    },
   });
 
   return readRecordingResponse(response);
