@@ -7,7 +7,9 @@ from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.main import create_app
+from app.recording.session import RecordingSessionCoordinator
 from app.serial.manager import SerialPortManager
+from app.serial.state import ConnectionStateTracker
 
 
 class FakePort:
@@ -132,6 +134,46 @@ def test_configured_serial_port_connects_on_backend_startup_and_closes_on_shutdo
         }
 
     assert connection.close_calls == 1
+
+
+def test_serial_reconnect_resumes_the_same_interrupted_recording_session(tmp_path: Path) -> None:
+    connections: list[FakeConnection] = []
+
+    def serial_factory(**_: object) -> FakeConnection:
+        connection = FakeConnection()
+        connections.append(connection)
+        return connection
+
+    tracker = ConnectionStateTracker()
+    manager = SerialPortManager(baud_rate=115200, serial_factory=serial_factory)
+    coordinator = RecordingSessionCoordinator(tmp_path / "recording-data", tracker)
+    application = create_app(
+        Settings(
+            host="127.0.0.1",
+            port=8000,
+            serial_baud_rate=115200,
+            serial_port="COM7",
+            data_dir=tmp_path / "recording-data",
+        ),
+        serial_manager=manager,
+        connection_state=tracker,
+        recording_coordinator=coordinator,
+    )
+
+    with TestClient(application) as client:
+        started = client.post("/api/recording/start", json={"label": "Baseline"}).json()
+        manager.close()
+        interrupted = client.get("/api/recording").json()
+        manager.reconnect()
+        resumed = client.get("/api/recording").json()
+
+        assert interrupted["state"] == "INTERRUPTED"
+        assert interrupted["session_id"] == started["session_id"]
+        assert resumed["state"] == "RECORDING"
+        assert resumed["session_id"] == started["session_id"]
+        assert resumed["metadata"]["interruptions"][0]["detail"] == "Serial device disconnected."
+
+    assert len(connections) == 2
 
 
 def test_startup_keeps_backend_available_when_configured_serial_port_cannot_open() -> None:

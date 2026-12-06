@@ -31,11 +31,13 @@ The dashboard provides an explicit Start Recording action with an approved
 session label and optional notes. The backend persists that metadata in a new
 recoverable temporary session with a UUID4 identity. The recording coordinator
 can also stop at a serialized scan boundary and atomically finalize a session
-34 | without closing the serial device. Accepted live scan results are recorded only
-35 | during an active session, while live monitoring itself never starts recording.
-36 | The dashboard provides Start/Stop controls and reports backend-authoritative
-37 | session duration, scan count, and unique BSSID count. Interruption recovery is
-38 | implemented in a later recording task.
+without closing the serial device. Accepted live scan results are recorded only
+during an active session, while live monitoring itself never starts recording.
+The dashboard provides Start/Stop controls and reports backend-authoritative
+session duration, scan count, and unique BSSID count. A serial disconnect or
+backend shutdown preserves the current temporary session, records an
+interruption without fabricating scans, and resumes the same session after a
+serial reconnection; recovery of sessions left by a process crash is a later task.
 
 ## Run the local application
 

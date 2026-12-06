@@ -153,6 +153,15 @@ class SerialPortManager:
         with self._lock:
             return self._reader.statistics() if self._reader is not None else None
 
+    def set_lifecycle_handler(
+        self,
+        lifecycle_handler: Callable[[str, str | None, Exception | None], None],
+    ) -> None:
+        """Set the application lifecycle observer before serial ownership changes."""
+
+        with self._lock:
+            self._lifecycle_handler = lifecycle_handler
+
     def _is_connection_open(self) -> bool:
         return self._connection is not None and bool(
             getattr(self._connection, "is_open", False)

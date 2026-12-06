@@ -189,6 +189,7 @@ def create_app(
         try:
             yield
         finally:
+            application.state.recording_coordinator.interrupt("Backend shutdown.")
             manager.close()
 
     application = FastAPI(
@@ -218,6 +219,23 @@ def create_app(
 
     application.state.connection_state.set_event_handler(publish_live_event)
 
+    def handle_serial_lifecycle(
+        event: str,
+        selected_port: str | None,
+        error: Exception | None,
+    ) -> None:
+        """Keep serial and recording lifecycles coordinated without fabricating scans."""
+
+        application.state.connection_state.record_lifecycle(event, selected_port, error)
+        coordinator: RecordingSessionCoordinator = application.state.recording_coordinator
+        if event == "connected":
+            coordinator.resume_if_available()
+        elif event == "disconnected":
+            coordinator.interrupt("Serial device disconnected.")
+        elif event == "error":
+            detail = str(error) if error is not None else "Serial connection failed."
+            coordinator.interrupt(f"Serial connection error: {detail}")
+
     def handle_protocol_message(message: ProtocolMessage) -> None:
         """Update live state, then persist accepted successful scans when recording is active."""
 
@@ -238,8 +256,9 @@ def create_app(
         baud_rate=resolved_settings.serial_baud_rate,
         selected_port=resolved_settings.serial_port,
         line_handler=application.state.protocol_parser.parse_line,
-        lifecycle_handler=application.state.connection_state.record_lifecycle,
+        lifecycle_handler=handle_serial_lifecycle,
     )
+    application.state.serial_manager.set_lifecycle_handler(handle_serial_lifecycle)
 
     @application.get("/api/health", response_model=HealthResponse, tags=["system"])
     def health() -> HealthResponse:

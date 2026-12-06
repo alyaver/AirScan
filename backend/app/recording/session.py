@@ -8,10 +8,16 @@ from pathlib import Path
 from threading import RLock
 from typing import Callable
 
-from app.recording.state import RecordingStateMachine
+from app.recording.state import RecordingState, RecordingStateMachine
 from app.serial.state import ConnectionState, ConnectionStateTracker
 from app.storage.jsonl import MasterJsonlWriter
-from app.storage.models import MasterScanRecord, ScanObservation, SessionLabel, SessionMetadata
+from app.storage.models import (
+    MasterScanRecord,
+    ScanObservation,
+    SessionInterruption,
+    SessionLabel,
+    SessionMetadata,
+)
 from app.storage.naming import generate_session_id
 from app.storage.sessions import TemporarySessionWriter
 
@@ -168,6 +174,32 @@ class RecordingSessionCoordinator:
             )
             return True
 
+    def interrupt(self, detail: str) -> bool:
+        """Preserve the current temporary session after a serial or process interruption."""
+
+        with self._lock:
+            if self._state_machine.details().state is not RecordingState.RECORDING:
+                return False
+            if self._session_writer is None:
+                raise RuntimeError("Recording state is active without an initialized session writer.")
+
+            self._session_writer.record_interruption(
+                SessionInterruption(occurred_at=self._clock(), detail=detail)
+            )
+            self._state_machine.interrupt(detail)
+            return True
+
+    def resume_if_available(self) -> bool:
+        """Resume the preserved session only when the serial device is usable again."""
+
+        with self._lock:
+            if self._state_machine.details().state is not RecordingState.INTERRUPTED:
+                return False
+            if self._connection_state.details().state not in self._SCANNING_STATES:
+                return False
+            self._state_machine.resume()
+            return True
+
     def stop(self) -> RecordingStopResult:
         """Stop accepting scans, atomically finalize the session, and return to idle.
 
@@ -179,13 +211,18 @@ class RecordingSessionCoordinator:
         """
 
         with self._lock:
+            interrupted = self._state_machine.details().state is RecordingState.INTERRUPTED
             self._state_machine.request_stop()
             self._state_machine.begin_finalization()
             if self._session_writer is None:
                 raise RuntimeError("Recording state is finalizing without an active session writer.")
 
             try:
-                finalized_session_path = self._session_writer.finalize(self._clock())
+                finalized_session_path = (
+                    self._session_writer.finalize(self._clock(), status="interrupted")
+                    if interrupted
+                    else self._session_writer.finalize(self._clock())
+                )
             except Exception as error:
                 self._state_machine.fail(str(error) or "Could not finalize recording session.")
                 raise

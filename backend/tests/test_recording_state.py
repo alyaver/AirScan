@@ -86,12 +86,11 @@ def test_disconnect_or_shutdown_interrupts_recording_without_losing_session_iden
     assert interrupted.session_id == SESSION_ID
     assert interrupted.started_at == STARTED_AT
     assert interrupted.detail == detail
-    with pytest.raises(InvalidRecordingTransitionError):
-        state_machine.request_stop()
-
-    reset = state_machine.reset_terminal_state()
-    assert reset.state is RecordingState.IDLE
-    assert reset.session_id is None
+    assert state_machine.request_stop().state is RecordingState.STOPPING
+    assert state_machine.begin_finalization().state is RecordingState.FINALIZING
+    completed = state_machine.complete()
+    assert completed.state is RecordingState.IDLE
+    assert completed.session_id is None
 
 
 def test_start_timestamp_and_terminal_details_must_be_valid() -> None:

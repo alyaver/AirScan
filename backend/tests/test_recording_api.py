@@ -168,3 +168,21 @@ def test_recording_status_reports_counters_for_accepted_serial_scan_results(tmp_
     assert next_session.status_code == 201
     assert next_session.json()["metadata"]["scan_count"] == 0
     assert next_session.json()["metadata"]["unique_bssid_count"] == 0
+
+
+def test_serial_disconnect_interrupts_active_recording_without_creating_another_session(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    started = client.post("/api/recording/start", json={"label": "Baseline"}).json()
+
+    client.app.state.serial_manager.close()
+    interrupted = client.get("/api/recording").json()
+
+    assert interrupted["state"] == "INTERRUPTED"
+    assert interrupted["session_id"] == started["session_id"]
+    assert interrupted["metadata"]["interruptions"] == [
+        {
+            "occurred_at": interrupted["metadata"]["interruptions"][0]["occurred_at"],
+            "detail": "Serial device disconnected.",
+        }
+    ]
+    assert client.post("/api/recording/start", json={"label": "Unknown"}).status_code == 409

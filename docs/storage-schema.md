@@ -85,6 +85,7 @@ session files:
 | `duration_seconds` | Optional non-negative integer. |
 | `scan_count` | Non-negative integer, initially zero. |
 | `unique_bssid_count` | Non-negative integer, initially zero. |
+| `interruptions` | Ordered list of zero or more interruption records. Each record has a UTC `occurred_at` timestamp and non-empty diagnostic `detail`; it never represents a scan. |
 | `status` | `active`, `completed`, `interrupted`, or `recovered`. Active sessions have no end time or duration; every other status requires both. |
 
 Session files will pair this metadata with an array of `ScanObservation` values.
@@ -100,9 +101,11 @@ an `observations` array of canonical `ScanObservation` values.
 The writer persists an empty active-session snapshot at construction. Each
 accepted append rewrites a complete replacement snapshot, flushes and
 synchronizes it, then replaces the active `.json.tmp` file. The snapshot updates
-`scan_count` and `unique_bssid_count` from the persisted observations. A
-duplicate scan ID is rejected for the active writer, and the existing temporary
-file remains unchanged.
+`scan_count` and `unique_bssid_count` from the persisted observations. It also
+persists interruption records separately when USB serial connectivity or the
+backend process interrupts an active recording; no placeholder observations are
+created for those gaps. A duplicate scan ID is rejected for the active writer,
+and the existing temporary file remains unchanged.
 
 Temporary files are intentionally retained when the writer stops unexpectedly.
 The recording session coordinator constructs this writer only after an explicit
@@ -115,7 +118,8 @@ finalization fails, it preserves the temporary session artifact for recovery.
 
 Calling `TemporarySessionWriter.finalize()` creates finalized metadata with an
 end timestamp, elapsed whole-second duration, persisted scan count, unique BSSID
-count, and final status (normally `completed`). It first writes and synchronizes
+count, ordered interruption records, and final status (normally `completed`, or
+`interrupted` when the user finalizes while the serial device remains absent). It first writes and synchronizes
 a separate replacement for the completed `.json` filename, then atomically
 publishes that file. Only after publication succeeds does it remove the
 recoverable `.json.tmp` file. A failure before publication leaves the active

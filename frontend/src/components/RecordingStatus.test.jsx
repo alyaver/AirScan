@@ -198,4 +198,27 @@ describe("RecordingStatus", () => {
     expect(screen.getByTestId("recording-scan-count")).toHaveTextContent("1");
     expect(screen.getByTestId("recording-unique-bssid-count")).toHaveTextContent("2");
   });
+
+  it("shows an interrupted session and permits it to be finalized", async () => {
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(jsonResponse({
+        state: "INTERRUPTED",
+        detail: "Serial device disconnected.",
+        metadata: {
+          session_id: "7f2a9c2183ce4fa79ebd7dbdc5f8e9a1",
+          label: "Baseline",
+          notes: "",
+          scan_count: 1,
+          unique_bssid_count: 1,
+        },
+      }))
+      .mockResolvedValueOnce(jsonResponse({ state: "IDLE", metadata: null })));
+    render(<RecordingStatus />);
+
+    expect(await screen.findByTestId("recording-state")).toHaveTextContent("INTERRUPTED");
+    expect(screen.getByText(/Recording was interrupted/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Stop recording" }));
+
+    expect(await screen.findByTestId("recording-state")).toHaveTextContent("Inactive");
+  });
 });

@@ -28,6 +28,8 @@ export function RecordingStatus() {
   const [pendingAction, setPendingAction] = useState(null);
   const isEditable = status.state === "IDLE";
   const isRecording = status.state === "RECORDING";
+  const isInterrupted = status.state === "INTERRUPTED";
+  const canStop = isRecording || isInterrupted;
   const isPending = pendingAction !== null;
 
   useEffect(() => {
@@ -116,6 +118,11 @@ export function RecordingStatus() {
       <p data-testid="recording-state">{status.state === "IDLE" ? "Inactive" : status.state}</p>
       {status.state === "FINALIZING" ? (
         <p>Finalizing recording session…</p>
+      ) : isInterrupted ? (
+        <p>
+          Recording was interrupted. The current session will resume if the serial device reconnects, or
+          you can stop it now to preserve the interrupted session.
+        </p>
       ) : status.metadata ? (
         <p>
           Recording session <strong>{status.metadata.label}</strong> is active.
@@ -159,8 +166,8 @@ export function RecordingStatus() {
           {pendingAction === "start" ? "Starting recording…" : "Start recording"}
         </button>
       </form>
-      {isRecording || status.state === "FINALIZING" ? (
-        <button type="button" onClick={handleStop} disabled={!isRecording || isPending}>
+      {canStop || status.state === "FINALIZING" ? (
+        <button type="button" onClick={handleStop} disabled={!canStop || isPending}>
           {pendingAction === "stop" ? "Finalizing recording…" : "Stop recording"}
         </button>
       ) : null}
