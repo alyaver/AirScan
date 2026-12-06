@@ -24,6 +24,12 @@ from app.serial.manager import (
 from app.serial.protocol import NetworkObservation, ProtocolMessage, ProtocolParser, ScanResultMessage
 from app.serial.state import ConnectionState, ConnectionStateTracker
 from app.storage.models import ScanObservation, SessionLabel, SessionMetadata
+from app.storage.recovery import (
+    RecoveryConflictError,
+    RecoveryNotFoundError,
+    RecoveryReport,
+    SessionRecoveryService,
+)
 
 
 class HealthResponse(BaseModel):
@@ -144,6 +150,39 @@ class RecordingStatusResponse(BaseModel):
     elapsed_seconds: int | None
 
 
+class RecoverySessionResponse(BaseModel):
+    """One user-visible temporary session that requires an explicit recovery decision."""
+
+    session_id: str
+    label: SessionLabel
+    started_at: datetime
+    scan_count: int
+    unique_bssid_count: int
+    interruption_count: int
+    recovery_status: str
+    detail: str | None
+
+
+class RecoveryIssueResponse(BaseModel):
+    """A retained temporary artifact that cannot currently be validated."""
+
+    filename: str
+    detail: str
+
+
+class RecoveryReportResponse(BaseModel):
+    """All recoverable crash artifacts and non-destructive validation issues."""
+
+    sessions: list[RecoverySessionResponse]
+    issues: list[RecoveryIssueResponse]
+
+
+class RecoveryActionRequest(BaseModel):
+    """An explicit action for one discovered recovery artifact."""
+
+    action: str
+
+
 def _live_event_payload(
     event_type: str,
     connection_state: ConnectionStateTracker,
@@ -178,6 +217,7 @@ def create_app(
         """Open only an explicitly configured port and always release it on exit."""
 
         manager: SerialPortManager = application.state.serial_manager
+        application.state.recovery_report = application.state.recovery_service.inspect()
         if resolved_settings.serial_port:
             try:
                 manager.connect(resolved_settings.serial_port)
@@ -206,6 +246,7 @@ def create_app(
         resolved_settings.data_dir,
         application.state.connection_state,
     )
+    application.state.recovery_service = SessionRecoveryService(resolved_settings.data_dir)
 
     def publish_live_event(
         event_type: str,
@@ -308,6 +349,44 @@ def create_app(
             metadata=coordinator.metadata,
             elapsed_seconds=coordinator.elapsed_seconds,
         )
+
+    @application.get(
+        "/api/recovery/sessions",
+        response_model=RecoveryReportResponse,
+        tags=["recovery"],
+    )
+    def recoverable_sessions() -> RecoveryReportResponse:
+        """List preserved crash-left temporary sessions without changing any artifact."""
+
+        service: SessionRecoveryService = application.state.recovery_service
+        application.state.recovery_report = service.inspect()
+        return _recovery_report_response(application.state.recovery_report)
+
+    @application.post(
+        "/api/recovery/sessions/{session_id}",
+        response_model=RecoverySessionResponse,
+        tags=["recovery"],
+    )
+    def resolve_recoverable_session(
+        session_id: str,
+        request: RecoveryActionRequest,
+    ) -> RecoverySessionResponse:
+        """Explicitly recover, keep, or abandon one temporary session artifact."""
+
+        if request.action not in {"recover", "keep", "abandon"}:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Recovery action must be recover, keep, or abandon.",
+            )
+        service: SessionRecoveryService = application.state.recovery_service
+        try:
+            recovered = service.resolve(session_id, request.action)
+        except RecoveryNotFoundError as error:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error)) from error
+        except RecoveryConflictError as error:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
+        application.state.recovery_report = service.inspect()
+        return _recovery_session_response(recovered)
 
     @application.post(
         "/api/recording/stop",
@@ -483,6 +562,30 @@ def create_app(
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     return application
+
+
+def _recovery_session_response(session: Any) -> RecoverySessionResponse:
+    """Convert a validated storage recovery candidate into its public API shape."""
+
+    return RecoverySessionResponse(
+        session_id=session.metadata.session_id,
+        label=session.metadata.label,
+        started_at=session.metadata.started_at,
+        scan_count=session.metadata.scan_count,
+        unique_bssid_count=session.metadata.unique_bssid_count,
+        interruption_count=len(session.metadata.interruptions),
+        recovery_status=session.recovery_status.status,
+        detail=session.recovery_status.detail,
+    )
+
+
+def _recovery_report_response(report: RecoveryReport) -> RecoveryReportResponse:
+    """Convert recovery discovery details without exposing local filesystem paths."""
+
+    return RecoveryReportResponse(
+        sessions=[_recovery_session_response(session) for session in report.sessions],
+        issues=[RecoveryIssueResponse(filename=issue.path.name, detail=issue.detail) for issue in report.issues],
+    )
 
 
 app = create_app()

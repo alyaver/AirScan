@@ -222,3 +222,19 @@ silent loss of non-final malformed data.
 
 Later storage tasks determine where recovery records live and how they are
 created; this task only establishes their validated format.
+
+## Interrupted-session recovery workflow
+
+At backend startup, `SessionRecoveryService` scans `data/sessions/` for
+`*.json.tmp` artifacts without modifying them. Valid active-session snapshots
+are listed as pending recoveries; invalid temporary artifacts remain in place
+and are exposed as validation issues. No recovery action is automatic.
+
+An explicit `recover` action writes a durable `RecoveryStatus` under
+`data/recovery/<session-id>.json`, atomically publishes the original
+observations as the normal finalized session filename with status `recovered`,
+then removes the temporary source only after publication succeeds. Explicit
+`keep` and `abandon` actions write `pending` or `discarded` recovery status
+records, respectively, but intentionally retain the `.json.tmp` artifact for
+manual inspection. The local API exposes this workflow through
+`GET /api/recovery/sessions` and `POST /api/recovery/sessions/{session_id}`.

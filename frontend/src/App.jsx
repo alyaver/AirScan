@@ -1,6 +1,7 @@
 import { ConnectionStatus } from "./components/ConnectionStatus.jsx";
 import { NetworkTable } from "./components/NetworkTable.jsx";
 import { RecordingStatus } from "./components/RecordingStatus.jsx";
+import { RecoveryStatus } from "./components/RecoveryStatus.jsx";
 
 export default function App() {
   return (
@@ -19,6 +20,7 @@ export default function App() {
       </section>
 
       <RecordingStatus />
+      <RecoveryStatus />
       <NetworkTable />
     </main>
   );

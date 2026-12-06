@@ -2,6 +2,7 @@ const HEALTH_ENDPOINT = "/api/health";
 const RECORDING_ENDPOINT = "/api/recording";
 const RECORDING_START_ENDPOINT = "/api/recording/start";
 const RECORDING_STOP_ENDPOINT = "/api/recording/stop";
+const RECOVERY_SESSIONS_ENDPOINT = "/api/recovery/sessions";
 
 export async function getBackendHealth(fetchImpl = fetch) {
   const response = await fetchImpl(HEALTH_ENDPOINT, {
@@ -64,5 +65,24 @@ export async function stopRecording(fetchImpl = fetch) {
     },
   });
 
+  return readRecordingResponse(response);
+}
+
+export async function getRecoverableSessions(fetchImpl = fetch) {
+  const response = await fetchImpl(RECOVERY_SESSIONS_ENDPOINT, {
+    headers: { Accept: "application/json" },
+  });
+  return readRecordingResponse(response);
+}
+
+export async function resolveRecoverableSession({ sessionId, action }, fetchImpl = fetch) {
+  const response = await fetchImpl(`${RECOVERY_SESSIONS_ENDPOINT}/${sessionId}`, {
+    method: "POST",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ action }),
+  });
   return readRecordingResponse(response);
 }

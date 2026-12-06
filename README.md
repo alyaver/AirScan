@@ -37,7 +37,9 @@ The dashboard provides Start/Stop controls and reports backend-authoritative
 session duration, scan count, and unique BSSID count. A serial disconnect or
 backend shutdown preserves the current temporary session, records an
 interruption without fabricating scans, and resumes the same session after a
-serial reconnection; recovery of sessions left by a process crash is a later task.
+serial reconnection. On startup, the backend also discovers crash-left temporary
+sessions. The dashboard exposes explicit Recover, Keep for inspection, and
+Abandon actions; it never silently removes recovery artifacts.
 
 ## Run the local application
 
@@ -85,6 +87,15 @@ USB serial/device activity such as `CONNECTED_IDLE` or `CONNECTED_SCANNING`; it
 does not claim that the ESP32 is associated with a Wi-Fi network. After an
 unexpected serial error, the selected port is retained and can be retried with
 `POST /api/serial/reconnect`.
+
+## Recording recovery
+
+`GET /api/recovery/sessions` lists valid crash-left `.json.tmp` session files
+and retained files that cannot be safely validated. `POST /api/recovery/sessions/{session_id}`
+requires a JSON action of `recover`, `keep`, or `abandon`. Recover atomically
+publishes a finalized session with status `recovered` and preserves all valid
+observations. Keep and Abandon leave the temporary artifact intact while storing
+the explicit user decision under `data/recovery/`.
 
 `GET /api/device/status` adds parser and reader diagnostics to this state, and
 `GET /api/scans/latest` returns the latest accepted terminal scan (normalized
