@@ -6,7 +6,19 @@ const SESSION_LABELS = ["Police Observed", "Baseline", "Unknown"];
 const INITIAL_STATUS = {
   state: "IDLE",
   metadata: null,
+  elapsed_seconds: null,
 };
+
+function formatDuration(seconds) {
+  if (!Number.isInteger(seconds) || seconds < 0) {
+    return "0:00:00";
+  }
+
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const remainingSeconds = seconds % 60;
+  return `${hours}:${String(minutes).padStart(2, "0")}:${String(remainingSeconds).padStart(2, "0")}`;
+}
 
 export function RecordingStatus() {
   const [status, setStatus] = useState(INITIAL_STATUS);
@@ -40,6 +52,22 @@ export function RecordingStatus() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (status.state !== "RECORDING") {
+      return undefined;
+    }
+
+    const interval = window.setInterval(() => {
+      getRecordingStatus()
+        .then(setStatus)
+        .catch(() => {
+          // The visible active state remains usable while the next refresh retries.
+        });
+    }, 1000);
+
+    return () => window.clearInterval(interval);
+  }, [status.state]);
 
   async function handleSubmit(event) {
     event.preventDefault();
@@ -145,6 +173,18 @@ export function RecordingStatus() {
           <div>
             <dt>Stored notes</dt>
             <dd>{status.metadata.notes || "None"}</dd>
+          </div>
+          <div>
+            <dt>Recording duration</dt>
+            <dd data-testid="recording-duration">{formatDuration(status.elapsed_seconds)}</dd>
+          </div>
+          <div>
+            <dt>Scans collected</dt>
+            <dd data-testid="recording-scan-count">{status.metadata.scan_count}</dd>
+          </div>
+          <div>
+            <dt>Unique BSSIDs observed</dt>
+            <dd data-testid="recording-unique-bssid-count">{status.metadata.unique_bssid_count}</dd>
           </div>
         </dl>
       ) : null}

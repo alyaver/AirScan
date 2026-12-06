@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 from queue import Empty
 from typing import Any, AsyncIterator
 
@@ -21,9 +21,9 @@ from app.serial.manager import (
     SerialPortDetails,
     SerialPortManager,
 )
-from app.serial.protocol import NetworkObservation, ProtocolParser
+from app.serial.protocol import NetworkObservation, ProtocolMessage, ProtocolParser, ScanResultMessage
 from app.serial.state import ConnectionState, ConnectionStateTracker
-from app.storage.models import SessionLabel, SessionMetadata
+from app.storage.models import ScanObservation, SessionLabel, SessionMetadata
 
 
 class HealthResponse(BaseModel):
@@ -141,6 +141,7 @@ class RecordingStatusResponse(BaseModel):
     started_at: datetime | None
     detail: str | None
     metadata: SessionMetadata | None
+    elapsed_seconds: int | None
 
 
 def _live_event_payload(
@@ -216,8 +217,22 @@ def create_app(
         )
 
     application.state.connection_state.set_event_handler(publish_live_event)
+
+    def handle_protocol_message(message: ProtocolMessage) -> None:
+        """Update live state, then persist accepted successful scans when recording is active."""
+
+        application.state.connection_state.record_message(message)
+        if isinstance(message, ScanResultMessage):
+            application.state.recording_coordinator.record_scan(
+                ScanObservation(
+                    recorded_at=datetime.now(timezone.utc),
+                    scan_id=message.scan_id,
+                    networks=message.networks,
+                )
+            )
+
     application.state.protocol_parser = protocol_parser or ProtocolParser(
-        message_handler=application.state.connection_state.record_message
+        message_handler=handle_protocol_message
     )
     application.state.serial_manager = serial_manager or SerialPortManager(
         baud_rate=resolved_settings.serial_baud_rate,
@@ -247,7 +262,11 @@ def create_app(
 
         coordinator: RecordingSessionCoordinator = application.state.recording_coordinator
         details = coordinator.state_machine.details()
-        return RecordingStatusResponse(**details.__dict__, metadata=coordinator.metadata)
+        return RecordingStatusResponse(
+            **details.__dict__,
+            metadata=coordinator.metadata,
+            elapsed_seconds=coordinator.elapsed_seconds,
+        )
 
     @application.post(
         "/api/recording/start",
@@ -265,7 +284,11 @@ def create_app(
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
 
         details = coordinator.state_machine.details()
-        return RecordingStatusResponse(**details.__dict__, metadata=coordinator.metadata)
+        return RecordingStatusResponse(
+            **details.__dict__,
+            metadata=coordinator.metadata,
+            elapsed_seconds=coordinator.elapsed_seconds,
+        )
 
     @application.post(
         "/api/recording/stop",
@@ -282,7 +305,11 @@ def create_app(
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
 
         details = coordinator.state_machine.details()
-        return RecordingStatusResponse(**details.__dict__, metadata=coordinator.metadata)
+        return RecordingStatusResponse(
+            **details.__dict__,
+            metadata=coordinator.metadata,
+            elapsed_seconds=coordinator.elapsed_seconds,
+        )
 
     @application.get(
         "/api/serial/ports",

@@ -40,6 +40,7 @@ def test_recording_status_is_idle_before_a_session_starts(tmp_path: Path) -> Non
         "started_at": None,
         "detail": None,
         "metadata": None,
+        "elapsed_seconds": None,
     }
 
 
@@ -62,6 +63,9 @@ def test_recording_start_accepts_each_approved_label_and_stores_optional_notes(
     assert payload["metadata"]["notes"] == "Session note"
     assert payload["metadata"]["session_id"] == payload["session_id"]
     assert payload["metadata"]["status"] == "active"
+    assert payload["metadata"]["scan_count"] == 0
+    assert payload["metadata"]["unique_bssid_count"] == 0
+    assert payload["elapsed_seconds"] is not None
     assert client.get("/api/recording").json() == payload
 
 
@@ -110,6 +114,7 @@ def test_recording_stop_finalizes_an_active_session_without_changing_connection_
         "started_at": None,
         "detail": None,
         "metadata": None,
+        "elapsed_seconds": None,
     }
     assert client.get("/api/serial/state").json()["state"] == "CONNECTED_IDLE"
     assert client.get("/api/recording").json() == stop_response.json()
@@ -128,3 +133,38 @@ def test_recording_stop_rejects_idle_and_duplicate_requests(tmp_path: Path) -> N
     assert first_stop_response.status_code == 200
     assert duplicate_response.status_code == 409
     assert duplicate_response.json()["detail"] == "Cannot stop recording while recording state is IDLE."
+
+
+def test_recording_status_reports_counters_for_accepted_serial_scan_results(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    client.post("/api/recording/start", json={"label": "Baseline"})
+    parser = client.app.state.protocol_parser
+
+    parser.parse_line(
+        '{"protocol_version":1,"message_type":"scan_result","scan_id":1,'
+        '"device_timestamp_ms":1,"networks":[{"ssid":"AirScan",'
+        '"bssid":"aa:bb:cc:dd:ee:ff","rssi_dbm":-50,"channel":6,'
+        '"encryption":"Encrypted"}]}'
+    )
+    parser.parse_line(
+        '{"protocol_version":1,"message_type":"scan_result","scan_id":2,'
+        '"device_timestamp_ms":2,"networks":[{"ssid":"AirScan",'
+        '"bssid":"aa:bb:cc:dd:ee:ff","rssi_dbm":-48,"channel":6,'
+        '"encryption":"Encrypted"},{"ssid":"Guest",'
+        '"bssid":"11:22:33:44:55:66","rssi_dbm":-70,"channel":11,'
+        '"encryption":"Open"}]}'
+    )
+
+    payload = client.get("/api/recording").json()
+
+    assert payload["state"] == "RECORDING"
+    assert payload["metadata"]["scan_count"] == 2
+    assert payload["metadata"]["unique_bssid_count"] == 2
+    assert payload["elapsed_seconds"] is not None
+
+    assert client.post("/api/recording/stop").status_code == 200
+    next_session = client.post("/api/recording/start", json={"label": "Unknown"})
+
+    assert next_session.status_code == 201
+    assert next_session.json()["metadata"]["scan_count"] == 0
+    assert next_session.json()["metadata"]["unique_bssid_count"] == 0

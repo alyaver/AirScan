@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { RecordingStatus } from "./RecordingStatus.jsx";
@@ -12,6 +12,7 @@ function jsonResponse(payload, { ok = true, status = 200 } = {}) {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -67,7 +68,10 @@ describe("RecordingStatus", () => {
           session_id: "7f2a9c2183ce4fa79ebd7dbdc5f8e9a1",
           label: "Police Observed",
           notes: "Observed near the east entrance.",
+          scan_count: 3,
+          unique_bssid_count: 2,
         },
+        elapsed_seconds: 61,
       })));
     render(<RecordingStatus />);
 
@@ -88,6 +92,9 @@ describe("RecordingStatus", () => {
     expect(screen.getByLabelText("Notes (optional)")).toBeDisabled();
     expect(screen.getByRole("button", { name: "Start recording" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Stop recording" })).toBeEnabled();
+    expect(screen.getByTestId("recording-duration")).toHaveTextContent("0:01:01");
+    expect(screen.getByTestId("recording-scan-count")).toHaveTextContent("3");
+    expect(screen.getByTestId("recording-unique-bssid-count")).toHaveTextContent("2");
   });
 
   it("finalizes an active recording once and restores start controls after stopping", async () => {
@@ -150,5 +157,45 @@ describe("RecordingStatus", () => {
     );
     expect(screen.getByTestId("recording-state")).toHaveTextContent("RECORDING");
     expect(screen.getByRole("button", { name: "Stop recording" })).toBeEnabled();
+  });
+
+  it("refreshes backend-authoritative duration and counters while recording", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(jsonResponse({
+        state: "RECORDING",
+        elapsed_seconds: 1,
+        metadata: {
+          session_id: "7f2a9c2183ce4fa79ebd7dbdc5f8e9a1",
+          label: "Baseline",
+          notes: "",
+          scan_count: 0,
+          unique_bssid_count: 0,
+        },
+      }))
+      .mockResolvedValueOnce(jsonResponse({
+        state: "RECORDING",
+        elapsed_seconds: 2,
+        metadata: {
+          session_id: "7f2a9c2183ce4fa79ebd7dbdc5f8e9a1",
+          label: "Baseline",
+          notes: "",
+          scan_count: 1,
+          unique_bssid_count: 2,
+        },
+      })));
+    render(<RecordingStatus />);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("recording-duration")).toHaveTextContent("0:00:01");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+
+    expect(screen.getByTestId("recording-duration")).toHaveTextContent("0:00:02");
+    expect(screen.getByTestId("recording-scan-count")).toHaveTextContent("1");
+    expect(screen.getByTestId("recording-unique-bssid-count")).toHaveTextContent("2");
   });
 });

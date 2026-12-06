@@ -70,10 +70,20 @@ class RecordingSessionCoordinator:
 
     @property
     def metadata(self) -> SessionMetadata | None:
-        """Return active metadata, or ``None`` when no session is recording."""
+        """Return active metadata with counters persisted by the session writer."""
 
         with self._lock:
-            return self._metadata
+            return self._session_writer.metadata if self._session_writer is not None else self._metadata
+
+    @property
+    def elapsed_seconds(self) -> int | None:
+        """Return the active session's elapsed whole seconds from the backend clock."""
+
+        with self._lock:
+            started_at = self._state_machine.details().started_at
+            if started_at is None:
+                return None
+            return max(0, int((self._clock() - started_at).total_seconds()))
 
     @property
     def session_writer(self) -> TemporarySessionWriter | None:
