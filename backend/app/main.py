@@ -258,6 +258,27 @@ def create_app(
             _live_event_payload(event_type, application.state.connection_state)
         )
 
+    def recording_status_response() -> RecordingStatusResponse:
+        """Create the current typed recording lifecycle snapshot."""
+
+        coordinator: RecordingSessionCoordinator = application.state.recording_coordinator
+        details = coordinator.state_machine.details()
+        return RecordingStatusResponse(
+            **details.__dict__,
+            metadata=coordinator.metadata,
+            elapsed_seconds=coordinator.elapsed_seconds,
+        )
+
+    def publish_recording_status() -> None:
+        """Publish a bounded recording update without coupling it to serial ingestion."""
+
+        application.state.live_event_broker.publish(
+            {
+                "event_type": "recording_status",
+                "recording": recording_status_response().model_dump(mode="json"),
+            }
+        )
+
     application.state.connection_state.set_event_handler(publish_live_event)
 
     def handle_serial_lifecycle(
@@ -276,19 +297,22 @@ def create_app(
         elif event == "error":
             detail = str(error) if error is not None else "Serial connection failed."
             coordinator.interrupt(f"Serial connection error: {detail}")
+        publish_recording_status()
 
     def handle_protocol_message(message: ProtocolMessage) -> None:
         """Update live state, then persist accepted successful scans when recording is active."""
 
         application.state.connection_state.record_message(message)
         if isinstance(message, ScanResultMessage):
-            application.state.recording_coordinator.record_scan(
+            accepted = application.state.recording_coordinator.record_scan(
                 ScanObservation(
                     recorded_at=datetime.now(timezone.utc),
                     scan_id=message.scan_id,
                     networks=message.networks,
                 )
             )
+            if accepted:
+                publish_recording_status()
 
     application.state.protocol_parser = protocol_parser or ProtocolParser(
         message_handler=handle_protocol_message
@@ -321,12 +345,7 @@ def create_app(
         """Return recording state and active metadata without changing recording."""
 
         coordinator: RecordingSessionCoordinator = application.state.recording_coordinator
-        details = coordinator.state_machine.details()
-        return RecordingStatusResponse(
-            **details.__dict__,
-            metadata=coordinator.metadata,
-            elapsed_seconds=coordinator.elapsed_seconds,
-        )
+        return recording_status_response()
 
     @application.post(
         "/api/recording/start",
@@ -343,12 +362,9 @@ def create_app(
         except (RecordingUnavailableError, InvalidRecordingTransitionError) as error:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
 
-        details = coordinator.state_machine.details()
-        return RecordingStatusResponse(
-            **details.__dict__,
-            metadata=coordinator.metadata,
-            elapsed_seconds=coordinator.elapsed_seconds,
-        )
+        response = recording_status_response()
+        publish_recording_status()
+        return response
 
     @application.get(
         "/api/recovery/sessions",
@@ -402,12 +418,9 @@ def create_app(
         except InvalidRecordingTransitionError as error:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
 
-        details = coordinator.state_machine.details()
-        return RecordingStatusResponse(
-            **details.__dict__,
-            metadata=coordinator.metadata,
-            elapsed_seconds=coordinator.elapsed_seconds,
-        )
+        response = recording_status_response()
+        publish_recording_status()
+        return response
 
     @application.get(
         "/api/serial/ports",

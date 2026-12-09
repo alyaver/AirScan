@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { getRecordingStatus, startRecording, stopRecording } from "../api/client.js";
+import { createLiveSocket } from "../api/websocket.js";
 
 const SESSION_LABELS = ["Police Observed", "Baseline", "Unknown"];
 const INITIAL_STATUS = {
@@ -52,6 +53,35 @@ export function RecordingStatus() {
 
     return () => {
       active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const socket = createLiveSocket({
+      onOpen: () => {},
+      onClose: () => {},
+      onError: () => {},
+      onMessage: (messageEvent) => {
+        if (!active) {
+          return;
+        }
+        try {
+          const event = JSON.parse(messageEvent.data);
+          if (event.event_type === "recording_status" && event.recording) {
+            setStatus(event.recording);
+            setLabel(event.recording.metadata?.label ?? "");
+            setNotes(event.recording.metadata?.notes ?? "");
+          }
+        } catch {
+          // Recording REST controls remain available if an unrelated live event is malformed.
+        }
+      },
+    });
+
+    return () => {
+      active = false;
+      socket.close();
     };
   }, []);
 

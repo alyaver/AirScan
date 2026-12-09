@@ -3,6 +3,24 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { RecordingStatus } from "./RecordingStatus.jsx";
 
+class FakeWebSocket {
+  static instances = [];
+
+  constructor() {
+    this.listeners = new Map();
+    this.close = vi.fn();
+    FakeWebSocket.instances.push(this);
+  }
+
+  addEventListener(type, handler) {
+    this.listeners.set(type, handler);
+  }
+
+  emit(type, event = {}) {
+    this.listeners.get(type)?.(event);
+  }
+}
+
 function jsonResponse(payload, { ok = true, status = 200 } = {}) {
   return {
     ok,
@@ -12,9 +30,15 @@ function jsonResponse(payload, { ok = true, status = 200 } = {}) {
 }
 
 afterEach(() => {
+  FakeWebSocket.instances = [];
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
+
+function renderRecordingStatus() {
+  vi.stubGlobal("WebSocket", FakeWebSocket);
+  return render(<RecordingStatus />);
+}
 
 describe("RecordingStatus", () => {
   it("requires one approved label and keeps notes optional before starting", async () => {
@@ -29,7 +53,7 @@ describe("RecordingStatus", () => {
         },
       }));
     vi.stubGlobal("fetch", fetchMock);
-    render(<RecordingStatus />);
+    renderRecordingStatus();
 
     expect(screen.getByTestId("recording-state")).toHaveTextContent("Inactive");
     expect(
@@ -73,7 +97,7 @@ describe("RecordingStatus", () => {
         },
         elapsed_seconds: 61,
       })));
-    render(<RecordingStatus />);
+    renderRecordingStatus();
 
     fireEvent.change(screen.getByLabelText("Session label"), {
       target: { value: "Police Observed" },
@@ -112,7 +136,7 @@ describe("RecordingStatus", () => {
         resolveStop = resolve;
       }));
     vi.stubGlobal("fetch", fetchMock);
-    render(<RecordingStatus />);
+    renderRecordingStatus();
 
     expect(await screen.findByRole("button", { name: "Stop recording" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Stop recording" }));
@@ -148,7 +172,7 @@ describe("RecordingStatus", () => {
         { detail: "Cannot stop recording while recording state is IDLE." },
         { ok: false, status: 409 },
       )));
-    render(<RecordingStatus />);
+    renderRecordingStatus();
 
     fireEvent.click(await screen.findByRole("button", { name: "Stop recording" }));
 
@@ -184,7 +208,7 @@ describe("RecordingStatus", () => {
           unique_bssid_count: 2,
         },
       })));
-    render(<RecordingStatus />);
+    renderRecordingStatus();
 
     await act(async () => {
       await Promise.resolve();
@@ -213,12 +237,43 @@ describe("RecordingStatus", () => {
         },
       }))
       .mockResolvedValueOnce(jsonResponse({ state: "IDLE", metadata: null })));
-    render(<RecordingStatus />);
+    renderRecordingStatus();
 
-    expect(await screen.findByTestId("recording-state")).toHaveTextContent("INTERRUPTED");
-    expect(screen.getByText(/Recording was interrupted/)).toBeInTheDocument();
+    expect(await screen.findByText(/Recording was interrupted/)).toBeInTheDocument();
+    expect(screen.getByTestId("recording-state")).toHaveTextContent("INTERRUPTED");
     fireEvent.click(screen.getByRole("button", { name: "Stop recording" }));
 
     expect(await screen.findByTestId("recording-state")).toHaveTextContent("Inactive");
+  });
+
+  it("uses recording-status WebSocket events for immediate counter updates", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ state: "IDLE", metadata: null })));
+    renderRecordingStatus();
+    const socket = FakeWebSocket.instances[0];
+
+    await screen.findByText("Live monitoring is active independently; scan observations are not being saved.");
+
+    await act(async () => {
+      socket.emit("message", {
+        data: JSON.stringify({
+          event_type: "recording_status",
+          recording: {
+            state: "RECORDING",
+            elapsed_seconds: 12,
+            metadata: {
+              session_id: "7f2a9c2183ce4fa79ebd7dbdc5f8e9a1",
+              label: "Baseline",
+              notes: "",
+              scan_count: 4,
+              unique_bssid_count: 3,
+            },
+          },
+        }),
+      });
+    });
+
+    expect(screen.getByTestId("recording-state")).toHaveTextContent("RECORDING");
+    expect(screen.getByTestId("recording-duration")).toHaveTextContent("0:00:12");
+    expect(screen.getByTestId("recording-scan-count")).toHaveTextContent("4");
   });
 });

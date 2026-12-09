@@ -100,7 +100,8 @@ the explicit user decision under `data/recovery/`.
 `GET /api/device/status` adds parser and reader diagnostics to this state, and
 `GET /api/scans/latest` returns the latest accepted terminal scan (normalized
 network observations or its terminal scan error). These are process-memory
-snapshots only; recording/session history is not implemented yet.
+snapshots; completed recording artifacts are stored separately in `master.jsonl`
+and finalized session files.
 
 For the live dashboard, `GET /api/live` returns an immediate snapshot of the
 connection state, latest network observations, most recent scan time, accepted
@@ -108,10 +109,10 @@ terminal scan count since the current serial connection, and any current error.
 It never waits for a new scan and does not create data files.
 
 `WS /api/live` sends the same current snapshot immediately, then broadcasts
-`connection_state` and `scan_update` events. Each browser has a bounded event
-queue, so a slow or disconnected browser cannot block serial ingestion or other
-connected clients; it receives the newest available snapshot after it catches
-up.
+`connection_state`, `scan_update`, and `recording_status` events. Each browser
+has a bounded event queue, so a slow or disconnected browser cannot block serial
+ingestion or other connected clients; it receives the newest available snapshot
+after it catches up.
 
 The dashboard connection component consumes `WS /api/live` and displays the
 ESP32 USB serial/device state, selected port, and last message/scan times. It
@@ -122,12 +123,16 @@ SSID, BSSID, RSSI, channel, encryption, and last-observed time. It keeps
 different BSSIDs separate even when they advertise the same SSID, labels empty
 SSIDs as hidden networks, and can sort the latest scan by RSSI or SSID.
 
-Live monitoring and recording are separate. Recording is currently inactive and
-not implemented: receiving or viewing live scans does not create the configured
-data directory, a master dataset, or session files.
+Live monitoring and recording are separate. Receiving or viewing live scans does
+not create the configured data directory, master dataset, or session files until
+the user explicitly starts a recording session.
 
 ## Live-monitoring end-to-end checklist
 
 For the physical Windows/ESP32 validation procedure, including connection-loss,
 browser WebSocket, scan-table, error-state, and no-persistence checks, see
 [docs/live-monitoring-checklist.md](docs/live-monitoring-checklist.md).
+
+For the recording vertical-slice validation procedure, including master/session
+consistency and disconnect/reconnect behavior, see
+[docs/recording-checklist.md](docs/recording-checklist.md).

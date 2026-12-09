@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from app.config import Settings
 from app.live.events import LiveEventBroker
 from app.main import create_app
+from app.recording.session import RecordingSessionCoordinator
 from app.serial.protocol import ProtocolParser
 from app.serial.state import ConnectionStateTracker
 
@@ -105,6 +106,48 @@ def test_websocket_publishes_connection_state_changes() -> None:
     assert event["event_type"] == "connection_state"
     assert event["connection"]["state"] == "RECONNECTING"
     assert event["live"]["connection_state"] == "RECONNECTING"
+
+
+def test_websocket_publishes_recording_status_changes(tmp_path: Path) -> None:
+    tracker = ConnectionStateTracker()
+    tracker.record_lifecycle("connected", "COM7")
+    data_dir = tmp_path / "recording-data"
+    coordinator = RecordingSessionCoordinator(data_dir, tracker)
+    application = create_app(
+        Settings(
+            host="127.0.0.1",
+            port=8000,
+            serial_baud_rate=115200,
+            serial_port=None,
+            data_dir=data_dir,
+        ),
+        connection_state=tracker,
+        recording_coordinator=coordinator,
+    )
+
+    with TestClient(application) as client, client.websocket_connect("/api/live") as websocket:
+        assert websocket.receive_json()["event_type"] == "snapshot"
+        started = client.post("/api/recording/start", json={"label": "Baseline"})
+        event = websocket.receive_json()
+        stopped = client.post("/api/recording/stop")
+        stop_event = websocket.receive_json()
+
+    assert started.status_code == 201
+    assert event["event_type"] == "recording_status"
+    assert event["recording"]["state"] == "RECORDING"
+    assert event["recording"]["metadata"]["label"] == "Baseline"
+    assert stopped.status_code == 200
+    assert stop_event == {
+        "event_type": "recording_status",
+        "recording": {
+            "state": "IDLE",
+            "session_id": None,
+            "started_at": None,
+            "detail": None,
+            "metadata": None,
+            "elapsed_seconds": None,
+        },
+    }
 
 
 def test_broker_replaces_stale_events_for_a_slow_client_without_blocking() -> None:
