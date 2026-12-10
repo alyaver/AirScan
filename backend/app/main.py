@@ -30,6 +30,7 @@ from app.storage.recovery import (
     RecoveryReport,
     SessionRecoveryService,
 )
+from app.storage.session_index import SessionIndex, SessionIndexService
 
 
 class HealthResponse(BaseModel):
@@ -183,6 +184,35 @@ class RecoveryActionRequest(BaseModel):
     action: str
 
 
+class SessionSummaryResponse(BaseModel):
+    """Compact metadata for one previously recorded session artifact."""
+
+    session_id: str
+    filename: str
+    label: SessionLabel
+    started_at: datetime
+    ended_at: datetime | None
+    duration_seconds: int | None
+    scan_count: int
+    unique_bssid_count: int
+    status: str
+    is_temporary: bool
+
+
+class SessionIndexIssueResponse(BaseModel):
+    """A retained session artifact that could not be validated for listing."""
+
+    filename: str
+    detail: str
+
+
+class SessionIndexResponse(BaseModel):
+    """All discoverable session summaries and non-fatal invalid-artifact issues."""
+
+    sessions: list[SessionSummaryResponse]
+    issues: list[SessionIndexIssueResponse]
+
+
 def _live_event_payload(
     event_type: str,
     connection_state: ConnectionStateTracker,
@@ -247,6 +277,7 @@ def create_app(
         application.state.connection_state,
     )
     application.state.recovery_service = SessionRecoveryService(resolved_settings.data_dir)
+    application.state.session_index_service = SessionIndexService(resolved_settings.data_dir)
 
     def publish_live_event(
         event_type: str,
@@ -346,6 +377,17 @@ def create_app(
 
         coordinator: RecordingSessionCoordinator = application.state.recording_coordinator
         return recording_status_response()
+
+    @application.get(
+        "/api/sessions",
+        response_model=SessionIndexResponse,
+        tags=["sessions"],
+    )
+    def sessions() -> SessionIndexResponse:
+        """List finalized and recoverable session metadata without loading observations."""
+
+        service: SessionIndexService = application.state.session_index_service
+        return _session_index_response(service.inspect())
 
     @application.post(
         "/api/recording/start",
@@ -589,6 +631,32 @@ def _recovery_session_response(session: Any) -> RecoverySessionResponse:
         interruption_count=len(session.metadata.interruptions),
         recovery_status=session.recovery_status.status,
         detail=session.recovery_status.detail,
+    )
+
+
+def _session_index_response(index: SessionIndex) -> SessionIndexResponse:
+    """Convert storage session discovery without exposing local filesystem paths."""
+
+    return SessionIndexResponse(
+        sessions=[
+            SessionSummaryResponse(
+                session_id=session.metadata.session_id,
+                filename=session.path.name,
+                label=session.metadata.label,
+                started_at=session.metadata.started_at,
+                ended_at=session.metadata.ended_at,
+                duration_seconds=session.metadata.duration_seconds,
+                scan_count=session.metadata.scan_count,
+                unique_bssid_count=session.metadata.unique_bssid_count,
+                status=session.metadata.status,
+                is_temporary=session.is_temporary,
+            )
+            for session in index.sessions
+        ],
+        issues=[
+            SessionIndexIssueResponse(filename=issue.path.name, detail=issue.detail)
+            for issue in index.issues
+        ],
     )
 
 

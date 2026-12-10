@@ -208,6 +208,19 @@ callers must explicitly set `allow_nonfinal_issues=True` after reviewing the
 integrity report. This preserves the original file as evidence and prevents
 silent loss of non-final malformed data.
 
+## Session index and listing
+
+`GET /api/sessions` discovers session artifacts under `data/sessions/` without
+creating, rewriting, or deleting files. It returns compact metadata only:
+session ID, filename, label, start/end times, duration, scan count, unique BSSID
+count, status, and whether the artifact is temporary. Valid finalized `.json`
+and active `.json.tmp` artifacts are sorted newest-first by `started_at`.
+
+Temporary artifacts remain clearly marked with `is_temporary: true`; recovery
+actions continue to be handled exclusively through the recovery API. Invalid
+`.json` and `.json.tmp` artifacts remain in place and are returned as listing
+issues rather than preventing valid sessions from being discovered.
+
 ## Recovery status
 
 `RecoveryStatus` is a schema-versioned record for temporary-session recovery:

@@ -103,6 +103,11 @@ network observations or its terminal scan error). These are process-memory
 snapshots; completed recording artifacts are stored separately in `master.jsonl`
 and finalized session files.
 
+`GET /api/sessions` provides a read-only, newest-first index of finalized
+session metadata and crash-left temporary sessions. It does not load observations
+for analysis, marks temporary artifacts with `is_temporary`, and reports invalid
+session files separately without hiding or changing them.
+
 For the live dashboard, `GET /api/live` returns an immediate snapshot of the
 connection state, latest network observations, most recent scan time, accepted
 terminal scan count since the current serial connection, and any current error.
