@@ -108,6 +108,11 @@ session metadata and crash-left temporary sessions. It does not load observation
 for analysis, marks temporary artifacts with `is_temporary`, and reports invalid
 session files separately without hiding or changing them.
 
+`GET /api/sessions/{session_id}` loads one finalized session for analysis and
+strictly validates its versioned metadata, observations, declared counters, and
+scan IDs. Temporary sessions must first be handled through recovery. The loader
+rejects malformed, duplicate, and oversized artifacts with controlled errors.
+
 For the live dashboard, `GET /api/live` returns an immediate snapshot of the
 connection state, latest network observations, most recent scan time, accepted
 terminal scan count since the current serial connection, and any current error.

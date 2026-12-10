@@ -23,7 +23,7 @@ from app.serial.manager import (
 )
 from app.serial.protocol import NetworkObservation, ProtocolMessage, ProtocolParser, ScanResultMessage
 from app.serial.state import ConnectionState, ConnectionStateTracker
-from app.storage.models import ScanObservation, SessionLabel, SessionMetadata
+from app.storage.models import ScanObservation, SessionId, SessionLabel, SessionMetadata
 from app.storage.recovery import (
     RecoveryConflictError,
     RecoveryNotFoundError,
@@ -31,6 +31,15 @@ from app.storage.recovery import (
     SessionRecoveryService,
 )
 from app.storage.session_index import SessionIndex, SessionIndexService
+from app.storage.session_loader import (
+    LoadedSession,
+    SessionLoadAmbiguityError,
+    SessionLoader,
+    SessionLoadNotFoundError,
+    SessionLoadTemporaryError,
+    SessionLoadTooLargeError,
+    SessionLoadValidationError,
+)
 
 
 class HealthResponse(BaseModel):
@@ -213,6 +222,13 @@ class SessionIndexResponse(BaseModel):
     issues: list[SessionIndexIssueResponse]
 
 
+class SessionLoadResponse(BaseModel):
+    """One validated finalized session and all of its observations for analysis."""
+
+    metadata: SessionMetadata
+    observations: list[ScanObservation]
+
+
 def _live_event_payload(
     event_type: str,
     connection_state: ConnectionStateTracker,
@@ -278,6 +294,7 @@ def create_app(
     )
     application.state.recovery_service = SessionRecoveryService(resolved_settings.data_dir)
     application.state.session_index_service = SessionIndexService(resolved_settings.data_dir)
+    application.state.session_loader = SessionLoader(resolved_settings.data_dir)
 
     def publish_live_event(
         event_type: str,
@@ -388,6 +405,28 @@ def create_app(
 
         service: SessionIndexService = application.state.session_index_service
         return _session_index_response(service.inspect())
+
+    @application.get(
+        "/api/sessions/{session_id}",
+        response_model=SessionLoadResponse,
+        tags=["sessions"],
+    )
+    def session(session_id: SessionId) -> SessionLoadResponse:
+        """Load one finalized session's validated observations for later analysis."""
+
+        loader: SessionLoader = application.state.session_loader
+        try:
+            return _session_load_response(loader.load(session_id))
+        except SessionLoadNotFoundError as error:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error)) from error
+        except SessionLoadTemporaryError as error:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
+        except SessionLoadAmbiguityError as error:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
+        except SessionLoadTooLargeError as error:
+            raise HTTPException(status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail=str(error)) from error
+        except SessionLoadValidationError as error:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from error
 
     @application.post(
         "/api/recording/start",
@@ -658,6 +697,12 @@ def _session_index_response(index: SessionIndex) -> SessionIndexResponse:
             for issue in index.issues
         ],
     )
+
+
+def _session_load_response(session: LoadedSession) -> SessionLoadResponse:
+    """Convert a validated storage session without exposing its local path."""
+
+    return SessionLoadResponse(metadata=session.metadata, observations=list(session.observations))
 
 
 def _recovery_report_response(report: RecoveryReport) -> RecoveryReportResponse:

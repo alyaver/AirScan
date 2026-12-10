@@ -221,6 +221,21 @@ actions continue to be handled exclusively through the recovery API. Invalid
 `.json` and `.json.tmp` artifacts remain in place and are returned as listing
 issues rather than preventing valid sessions from being discovered.
 
+## Safe session loading
+
+`GET /api/sessions/{session_id}` loads exactly one finalized `.json` artifact
+for historical analysis. It validates the schema version through the strict
+storage models, validates every observation, and verifies that the persisted
+scan count, unique-BSSID count, and scan IDs agree with the loaded observations.
+Temporary `.json.tmp` artifacts are not returned by this endpoint; callers must
+use the explicit recovery workflow first.
+
+The loader enforces a 16 MiB artifact-size limit before reading a session into
+memory. Missing artifacts return `404`; temporary or duplicate finalized
+artifacts return `409`; malformed artifacts return `422`; and artifacts over the
+limit return `413`. The endpoint does not create, rewrite, repair, or delete
+storage artifacts.
+
 ## Recovery status
 
 `RecoveryStatus` is a schema-versioned record for temporary-session recovery:
