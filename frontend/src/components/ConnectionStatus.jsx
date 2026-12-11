@@ -48,6 +48,18 @@ function statusFromEvent(event) {
   };
 }
 
+function stateTone(state) {
+  if (state === "CONNECTED_SCANNING" || state === "CONNECTED_IDLE") {
+    return "good";
+  }
+
+  if (state === "CONNECTING" || state === "RECONNECTING") {
+    return "warning";
+  }
+
+  return "bad";
+}
+
 export function ConnectionStatus() {
   const [status, setStatus] = useState(INITIAL_STATUS);
 
@@ -128,12 +140,18 @@ export function ConnectionStatus() {
   }, []);
 
   return (
-    <div aria-live="polite">
-      <p>{status.message}</p>
-      <dl>
+    <div className={`connection-status status-${status.kind}`} aria-live="polite">
+      <div className="connection-summary">
+        <span className={`state-chip state-chip-${stateTone(status.state)}`} data-testid="serial-state">
+          <span className="state-indicator" aria-hidden="true" />
+          {status.state}
+        </span>
+        <p className="status-message">{status.message}</p>
+      </div>
+      <dl className="status-details">
         <div>
           <dt>Serial state</dt>
-          <dd data-testid="serial-state">{status.state}</dd>
+          <dd>{status.state}</dd>
         </div>
         <div>
           <dt>Selected port</dt>
@@ -148,7 +166,7 @@ export function ConnectionStatus() {
           <dd>{formatTimestamp(status.lastScanAt)}</dd>
         </div>
       </dl>
-      <p>
+      <p className="status-note">
         This status represents USB serial connectivity and scan activity, not
         connection to a Wi-Fi access point.
       </p>

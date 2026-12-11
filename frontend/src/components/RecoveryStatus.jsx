@@ -50,15 +50,23 @@ export function RecoveryStatus() {
   }
 
   return (
-    <section aria-labelledby="recovery-heading">
-      <h2 id="recovery-heading">Session recovery</h2>
+    <section className="panel recovery-panel" aria-labelledby="recovery-heading">
+      <div className="panel-heading">
+        <div>
+          <p className="panel-kicker">Storage integrity</p>
+          <h2 id="recovery-heading">Session recovery</h2>
+        </div>
+        <span className={`count-badge ${report.sessions.length + report.issues.length > 0 ? "count-badge-warning" : ""}`}>
+          {report.sessions.length + report.issues.length} pending
+        </span>
+      </div>
       {report.sessions.length === 0 && report.issues.length === 0 ? (
-        <p>No recoverable recording sessions were found.</p>
+        <p className="empty-state">No recoverable recording sessions were found.</p>
       ) : null}
       {report.sessions.map((session) => {
         const pending = pendingSessionId === session.session_id;
         return (
-          <article key={session.session_id}>
+          <article className="recovery-item" key={session.session_id}>
             <h3>{session.label}</h3>
             <p>
               Session {session.session_id} has {session.scan_count} scans, {session.unique_bssid_count} unique
@@ -66,24 +74,26 @@ export function RecoveryStatus() {
             </p>
             <p>Recovery status: {session.recovery_status}</p>
             {session.detail ? <p>{session.detail}</p> : null}
-            <button type="button" disabled={pending} onClick={() => handleAction(session.session_id, "recover")}>
+            <div className="recovery-actions">
+              <button className="button button-primary" type="button" disabled={pending} onClick={() => handleAction(session.session_id, "recover")}>
               Recover session
-            </button>
-            <button type="button" disabled={pending} onClick={() => handleAction(session.session_id, "keep")}>
+              </button>
+              <button className="button button-quiet" type="button" disabled={pending} onClick={() => handleAction(session.session_id, "keep")}>
               Keep for inspection
-            </button>
-            <button type="button" disabled={pending} onClick={() => handleAction(session.session_id, "abandon")}>
+              </button>
+              <button className="button button-danger" type="button" disabled={pending} onClick={() => handleAction(session.session_id, "abandon")}>
               Abandon session
-            </button>
+              </button>
+            </div>
           </article>
         );
       })}
       {report.issues.map((issue) => (
-        <p key={issue.filename} role="alert">
+        <p className="alert" key={issue.filename} role="alert">
           Could not validate {issue.filename}: {issue.detail}
         </p>
       ))}
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? <p className="alert" role="alert">{error}</p> : null}
     </section>
   );
 }

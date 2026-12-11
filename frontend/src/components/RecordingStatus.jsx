@@ -143,9 +143,16 @@ export function RecordingStatus() {
   }
 
   return (
-    <section aria-labelledby="recording-heading">
-      <h2 id="recording-heading">Recording status</h2>
-      <p data-testid="recording-state">{status.state === "IDLE" ? "Inactive" : status.state}</p>
+    <section className="panel recording-panel" aria-labelledby="recording-heading">
+      <div className="panel-heading">
+        <div>
+          <p className="panel-kicker">Session capture</p>
+          <h2 id="recording-heading">Recording status</h2>
+        </div>
+        <p className={`recording-state recording-state-${status.state.toLowerCase()}`} data-testid="recording-state">
+          {status.state === "IDLE" ? "Inactive" : status.state}
+        </p>
+      </div>
       {status.state === "FINALIZING" ? (
         <p>Finalizing recording session…</p>
       ) : isInterrupted ? (
@@ -160,8 +167,8 @@ export function RecordingStatus() {
       ) : (
         <p>Live monitoring is active independently; scan observations are not being saved.</p>
       )}
-      <form onSubmit={handleSubmit}>
-        <p>
+      <form className="recording-form" onSubmit={handleSubmit}>
+        <p className="field">
           <label htmlFor="recording-label">
             Session label
             <select
@@ -180,7 +187,7 @@ export function RecordingStatus() {
             </select>
           </label>
         </p>
-        <p>
+        <p className="field">
           <label htmlFor="recording-notes">
             Notes (optional)
             <textarea
@@ -192,17 +199,17 @@ export function RecordingStatus() {
             />
           </label>
         </p>
-        <button type="submit" disabled={!isEditable || isPending}>
+        <button className="button button-primary" type="submit" disabled={!isEditable || isPending}>
           {pendingAction === "start" ? "Starting recording…" : "Start recording"}
         </button>
       </form>
       {canStop || status.state === "FINALIZING" ? (
-        <button type="button" onClick={handleStop} disabled={!canStop || isPending}>
+        <button className="button button-danger" type="button" onClick={handleStop} disabled={!canStop || isPending}>
           {pendingAction === "stop" ? "Finalizing recording…" : "Stop recording"}
         </button>
       ) : null}
       {status.metadata ? (
-        <dl>
+        <dl className="recording-details">
           <div>
             <dt>Session ID</dt>
             <dd>{status.metadata.session_id}</dd>
@@ -225,7 +232,7 @@ export function RecordingStatus() {
           </div>
         </dl>
       ) : null}
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? <p className="alert" role="alert">{error}</p> : null}
     </section>
   );
 }
