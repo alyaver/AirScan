@@ -8,10 +8,12 @@ from datetime import datetime, timezone
 from queue import Empty
 from typing import Any, AsyncIterator
 
-from fastapi import FastAPI, HTTPException, Response, WebSocket, WebSocketDisconnect, status
+from fastapi import FastAPI, HTTPException, Query, Response, WebSocket, WebSocketDisconnect, status
 from pydantic import BaseModel, Field
 
 from app.config import Settings, get_settings
+from app.analysis.bssids import BssidMetric, BssidSessionFrequency, RepeatedBssidAnalyzer
+from app.analysis.ssids import RepeatedSsidAnalyzer, SsidMetric, SsidSessionFrequency
 from app.live.events import LiveEventBroker
 from app.recording.session import RecordingSessionCoordinator, RecordingUnavailableError
 from app.recording.state import InvalidRecordingTransitionError, RecordingState
@@ -229,6 +231,73 @@ class SessionLoadResponse(BaseModel):
     observations: list[ScanObservation]
 
 
+class BssidSessionFrequencyResponse(BaseModel):
+    """One selected session's scan evidence for an analyzed BSSID."""
+
+    session_id: str
+    label: SessionLabel
+    scan_count: int
+    first_observed_at: datetime
+    last_observed_at: datetime
+
+
+class BssidMetricResponse(BaseModel):
+    """Frequency, provenance, channel, and signal summary for a repeated BSSID."""
+
+    bssid: str
+    scan_count: int
+    session_count: int
+    first_observed_at: datetime
+    last_observed_at: datetime
+    labels: list[SessionLabel]
+    channels: list[int]
+    rssi_min_dbm: int
+    rssi_max_dbm: int
+    rssi_mean_dbm: float
+    session_frequencies: list[BssidSessionFrequencyResponse]
+
+
+class RepeatedBssidAnalysisResponse(BaseModel):
+    """Repeated BSSID evidence across the explicitly requested session artifacts."""
+
+    session_ids: list[str]
+    bssids: list[BssidMetricResponse]
+
+
+class SsidSessionFrequencyResponse(BaseModel):
+    """One selected session's scan evidence for an analyzed SSID grouping."""
+
+    session_id: str
+    label: SessionLabel
+    scan_count: int
+    first_observed_at: datetime
+    last_observed_at: datetime
+
+
+class SsidMetricResponse(BaseModel):
+    """SSID recurrence evidence, explicitly weaker than a BSSID device match."""
+
+    ssid: str
+    is_hidden: bool
+    scan_count: int
+    session_count: int
+    distinct_bssid_count: int
+    bssids: list[str]
+    has_multiple_bssids: bool
+    first_observed_at: datetime
+    last_observed_at: datetime
+    labels: list[SessionLabel]
+    session_frequencies: list[SsidSessionFrequencyResponse]
+
+
+class RepeatedSsidAnalysisResponse(BaseModel):
+    """Repeated SSID evidence across selected finalized sessions, not device identity."""
+
+    session_ids: list[str]
+    ssids: list[SsidMetricResponse]
+    evidence_note: str
+
+
 def _live_event_payload(
     event_type: str,
     connection_state: ConnectionStateTracker,
@@ -295,6 +364,8 @@ def create_app(
     application.state.recovery_service = SessionRecoveryService(resolved_settings.data_dir)
     application.state.session_index_service = SessionIndexService(resolved_settings.data_dir)
     application.state.session_loader = SessionLoader(resolved_settings.data_dir)
+    application.state.repeated_bssid_analyzer = RepeatedBssidAnalyzer()
+    application.state.repeated_ssid_analyzer = RepeatedSsidAnalyzer()
 
     def publish_live_event(
         event_type: str,
@@ -427,6 +498,73 @@ def create_app(
             raise HTTPException(status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail=str(error)) from error
         except SessionLoadValidationError as error:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from error
+
+    @application.get(
+        "/api/analysis/bssids",
+        response_model=RepeatedBssidAnalysisResponse,
+        tags=["analysis"],
+    )
+    def repeated_bssids(
+        session_id: list[SessionId] = Query(min_length=1),
+    ) -> RepeatedBssidAnalysisResponse:
+        """Analyze repeated BSSIDs across the selected finalized session artifacts."""
+
+        if len(set(session_id)) != len(session_id):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Each analysis session ID must be requested at most once.",
+            )
+        loader: SessionLoader = application.state.session_loader
+        try:
+            loaded_sessions = tuple(loader.load(identifier) for identifier in session_id)
+        except SessionLoadNotFoundError as error:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error)) from error
+        except (SessionLoadTemporaryError, SessionLoadAmbiguityError) as error:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
+        except SessionLoadTooLargeError as error:
+            raise HTTPException(status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail=str(error)) from error
+        except SessionLoadValidationError as error:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from error
+
+        analyzer: RepeatedBssidAnalyzer = application.state.repeated_bssid_analyzer
+        return RepeatedBssidAnalysisResponse(
+            session_ids=session_id,
+            bssids=[_bssid_metric_response(metric) for metric in analyzer.analyze(loaded_sessions)],
+        )
+
+    @application.get(
+        "/api/analysis/ssids",
+        response_model=RepeatedSsidAnalysisResponse,
+        tags=["analysis"],
+    )
+    def repeated_ssids(
+        session_id: list[SessionId] = Query(min_length=1),
+    ) -> RepeatedSsidAnalysisResponse:
+        """Analyze repeated SSIDs while preserving distinct BSSID evidence."""
+
+        if len(set(session_id)) != len(session_id):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Each analysis session ID must be requested at most once.",
+            )
+        loader: SessionLoader = application.state.session_loader
+        try:
+            loaded_sessions = tuple(loader.load(identifier) for identifier in session_id)
+        except SessionLoadNotFoundError as error:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error)) from error
+        except (SessionLoadTemporaryError, SessionLoadAmbiguityError) as error:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
+        except SessionLoadTooLargeError as error:
+            raise HTTPException(status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail=str(error)) from error
+        except SessionLoadValidationError as error:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from error
+
+        analyzer: RepeatedSsidAnalyzer = application.state.repeated_ssid_analyzer
+        return RepeatedSsidAnalysisResponse(
+            session_ids=session_id,
+            ssids=[_ssid_metric_response(metric) for metric in analyzer.analyze(loaded_sessions)],
+            evidence_note="SSID matches are weaker evidence than BSSID matches and do not identify a unique device.",
+        )
 
     @application.post(
         "/api/recording/start",
@@ -703,6 +841,60 @@ def _session_load_response(session: LoadedSession) -> SessionLoadResponse:
     """Convert a validated storage session without exposing its local path."""
 
     return SessionLoadResponse(metadata=session.metadata, observations=list(session.observations))
+
+
+def _bssid_metric_response(metric: BssidMetric) -> BssidMetricResponse:
+    """Convert deterministic analysis evidence into the public API shape."""
+
+    return BssidMetricResponse(
+        bssid=metric.bssid,
+        scan_count=metric.scan_count,
+        session_count=metric.session_count,
+        first_observed_at=metric.first_observed_at,
+        last_observed_at=metric.last_observed_at,
+        labels=list(metric.labels),
+        channels=list(metric.channels),
+        rssi_min_dbm=metric.rssi_min_dbm,
+        rssi_max_dbm=metric.rssi_max_dbm,
+        rssi_mean_dbm=metric.rssi_mean_dbm,
+        session_frequencies=[
+            BssidSessionFrequencyResponse(
+                session_id=frequency.session_id,
+                label=frequency.label,
+                scan_count=frequency.scan_count,
+                first_observed_at=frequency.first_observed_at,
+                last_observed_at=frequency.last_observed_at,
+            )
+            for frequency in metric.session_frequencies
+        ],
+    )
+
+
+def _ssid_metric_response(metric: SsidMetric) -> SsidMetricResponse:
+    """Convert SSID recurrence evidence without implying a device identity."""
+
+    return SsidMetricResponse(
+        ssid=metric.ssid,
+        is_hidden=metric.is_hidden,
+        scan_count=metric.scan_count,
+        session_count=metric.session_count,
+        distinct_bssid_count=metric.distinct_bssid_count,
+        bssids=list(metric.bssids),
+        has_multiple_bssids=metric.has_multiple_bssids,
+        first_observed_at=metric.first_observed_at,
+        last_observed_at=metric.last_observed_at,
+        labels=list(metric.labels),
+        session_frequencies=[
+            SsidSessionFrequencyResponse(
+                session_id=frequency.session_id,
+                label=frequency.label,
+                scan_count=frequency.scan_count,
+                first_observed_at=frequency.first_observed_at,
+                last_observed_at=frequency.last_observed_at,
+            )
+            for frequency in metric.session_frequencies
+        ],
+    )
 
 
 def _recovery_report_response(report: RecoveryReport) -> RecoveryReportResponse:

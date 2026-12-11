@@ -113,6 +113,16 @@ strictly validates its versioned metadata, observations, declared counters, and
 scan IDs. Temporary sessions must first be handled through recovery. The loader
 rejects malformed, duplicate, and oversized artifacts with controlled errors.
 
+`GET /api/analysis/bssids` accepts one or more repeated `session_id` query
+parameters and returns BSSIDs observed in at least two scans across those
+selected finalized sessions. Each result separates scan and session counts and
+includes per-session timestamps, labels, observed channels, and RSSI summaries.
+
+`GET /api/analysis/ssids` provides complementary SSID recurrence metrics while
+retaining every distinct BSSID behind a name. SSID matches are explicitly weaker
+evidence than BSSID matches and do not identify a unique device. Hidden SSIDs
+are isolated by BSSID rather than merged into one anonymous network.
+
 For the live dashboard, `GET /api/live` returns an immediate snapshot of the
 connection state, latest network observations, most recent scan time, accepted
 terminal scan count since the current serial connection, and any current error.

@@ -236,6 +236,36 @@ artifacts return `409`; malformed artifacts return `422`; and artifacts over the
 limit return `413`. The endpoint does not create, rewrite, repair, or delete
 storage artifacts.
 
+## Repeated BSSID analysis
+
+`GET /api/analysis/bssids` accepts one or more `session_id` query parameters and
+loads only those finalized sessions through the safe session loader. It returns
+one deterministic entry for every BSSID observed in at least two scans. A BSSID
+entry includes its scan count, session count, first and last observed timestamps,
+selected-session labels, sorted observed channels, RSSI minimum/maximum/mean,
+and scan frequency/timestamps for each source session.
+
+Each BSSID is counted at most once per scan, even if an invalidly duplicated
+network row appears in the source observation. Empty scans and sessions that do
+not contain a BSSID do not contribute to its frequency. Results are sorted by
+descending session count, descending scan count, then BSSID. The analysis is
+read-only and rejects duplicate requested session IDs. Per-session frequency
+entries are sorted by session ID for stable traceability.
+
+## Repeated SSID analysis
+
+`GET /api/analysis/ssids` accepts the same selected `session_id` parameters as
+the BSSID endpoint, but groups non-empty network names by SSID and returns the
+sorted distinct BSSID set behind each name. It reports whether a name has more
+than one BSSID, so an SSID recurrence is never presented as proof of a unique
+device identity. The response explicitly states that SSID matches are weaker
+evidence than BSSID matches.
+
+An empty SSID is marked with `is_hidden: true` and grouped by its BSSID rather
+than with every other hidden network. This prevents anonymous networks from
+being accidentally merged. As with BSSID analysis, results require presence in
+at least two scans, count an SSID at most once per scan, and are read-only.
+
 ## Recovery status
 
 `RecoveryStatus` is a schema-versioned record for temporary-session recovery:
