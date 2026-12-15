@@ -1,0 +1,74 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { SessionComparison } from "./SessionComparison.jsx";
+
+const FIRST_ID = "7f2a9c2183ce4fa79ebd7dbdc5f8e9a1";
+const SECOND_ID = "d4ea7b4187ed411eacbbf9e72c2a4d51";
+
+function response(payload) {
+  return { ok: true, status: 200, json: vi.fn().mockResolvedValue(payload) };
+}
+
+function session(sessionId, label, isTemporary = false) {
+  return {
+    session_id: sessionId,
+    filename: `${sessionId}.json`,
+    label,
+    started_at: "2026-12-11T03:45:35Z",
+    ended_at: "2026-12-11T03:46:05Z",
+    duration_seconds: 30,
+    scan_count: 2,
+    unique_bssid_count: 3,
+    status: "completed",
+    is_temporary: isTemporary,
+  };
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("SessionComparison", () => {
+  it("compares selected finalized sessions and displays BSSID evidence", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response({ sessions: [session(FIRST_ID, "Baseline"), session(SECOND_ID, "Follow-up"), session("temporary", "Unknown", true)], issues: [] }))
+      .mockResolvedValueOnce(response({
+        session_ids: [FIRST_ID, SECOND_ID],
+        bssids: [{
+          bssid: "AA:BB:CC:DD:EE:FF",
+          scan_count: 3,
+          session_count: 2,
+          first_observed_at: "2026-12-11T03:45:35Z",
+          last_observed_at: "2026-12-11T03:46:05Z",
+          labels: ["Baseline", "Follow-up"],
+          channels: [1, 6],
+          rssi_min_dbm: -60,
+          rssi_max_dbm: -40,
+          rssi_mean_dbm: -50,
+          session_frequencies: [{ session_id: FIRST_ID, label: "Baseline", scan_count: 2 }, { session_id: SECOND_ID, label: "Follow-up", scan_count: 1 }],
+        }],
+      }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<SessionComparison />);
+
+    expect(await screen.findByLabelText(/Baseline/)).toBeInTheDocument();
+    expect(screen.queryByText("Unknown")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText(/Baseline/));
+    fireEvent.click(screen.getByLabelText(/Follow-up/));
+    fireEvent.click(screen.getByRole("button", { name: "Compare BSSIDs" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenLastCalledWith(
+      `/api/analysis/bssids?session_id=${FIRST_ID}&session_id=${SECOND_ID}`,
+      { headers: { Accept: "application/json" } },
+    ));
+    expect(await screen.findByText("AA:BB:CC:DD:EE:FF")).toBeInTheDocument();
+    expect(screen.getByText("2 / 2 sessions")).toBeInTheDocument();
+    expect(screen.getByText("Baseline: 2 scans")).toBeInTheDocument();
+  });
+
+  it("explains when too few finalized sessions are available", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response({ sessions: [session(FIRST_ID, "Baseline")], issues: [] })));
+    render(<SessionComparison />);
+
+    expect(await screen.findByText("At least two finalized sessions are needed for comparison.")).toBeInTheDocument();
+  });
+});

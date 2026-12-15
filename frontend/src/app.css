@@ -549,6 +549,134 @@ td:first-child {
   padding: 4px 8px;
 }
 
+.comparison-intro,
+.comparison-note {
+  margin-bottom: 14px;
+  color: #61717c;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.comparison-session-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.comparison-session-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px;
+  color: #354d5d;
+  background: #f8fafb;
+  border: 1px solid #d8e0e4;
+  cursor: pointer;
+}
+
+.comparison-session-option input {
+  width: 15px;
+  height: 15px;
+  margin: 2px 0 0;
+  accent-color: #2d6e9f;
+}
+
+.comparison-session-option strong,
+.comparison-session-option small {
+  display: block;
+}
+
+.comparison-session-option small {
+  margin-top: 3px;
+  color: #687883;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.comparison-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 13px;
+}
+
+.comparison-actions .muted {
+  font-size: 12px;
+}
+
+.comparison-results {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 2px solid #cbd9e0;
+}
+
+.comparison-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  margin-bottom: 13px;
+  background: #dce3e7;
+  border: 1px solid #dce3e7;
+}
+
+.comparison-summary div {
+  padding: 10px 12px;
+  background: #f8fafb;
+}
+
+.comparison-summary span,
+.comparison-summary strong {
+  display: block;
+}
+
+.comparison-summary span {
+  color: #71808a;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.comparison-summary strong {
+  margin-top: 3px;
+  color: #314d60;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.comparison-note {
+  font-size: 12px;
+}
+
+.coverage-badge {
+  display: inline-block;
+  padding: 3px 6px;
+  border: 1px solid;
+  border-radius: 2px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.coverage-all {
+  color: #2c7047;
+  background: #e8f3ea;
+  border-color: #b9d5c0;
+}
+
+.coverage-partial {
+  color: #8a5a22;
+  background: #fbf1e4;
+  border-color: #e8cda9;
+}
+
+.session-evidence {
+  display: block;
+  color: #526a79;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
 .sessions-layout {
   display: grid;
   grid-template-columns: minmax(280px, 0.75fr) minmax(0, 1.25fr);
@@ -722,6 +850,10 @@ td:first-child {
     grid-template-columns: 1fr;
   }
 
+  .comparison-session-list {
+    grid-template-columns: 1fr;
+  }
+
   .session-list {
     max-height: 320px;
   }
@@ -738,7 +870,8 @@ td:first-child {
   .status-details,
   .recording-details,
   .scan-summary,
-  .session-details {
+  .session-details,
+  .comparison-summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
@@ -746,7 +879,8 @@ td:first-child {
 @media (max-width: 430px) {
   .status-details,
   .recording-details,
-  .scan-summary {
+  .scan-summary,
+  .comparison-summary {
     grid-template-columns: 1fr;
   }
 }

@@ -4,6 +4,7 @@ const RECORDING_START_ENDPOINT = "/api/recording/start";
 const RECORDING_STOP_ENDPOINT = "/api/recording/stop";
 const RECOVERY_SESSIONS_ENDPOINT = "/api/recovery/sessions";
 const SESSIONS_ENDPOINT = "/api/sessions";
+const BSSID_ANALYSIS_ENDPOINT = "/api/analysis/bssids";
 
 export async function getBackendHealth(fetchImpl = fetch) {
   const response = await fetchImpl(HEALTH_ENDPOINT, {
@@ -97,6 +98,15 @@ export async function getSessions(fetchImpl = fetch) {
 
 export async function getSession(sessionId, fetchImpl = fetch) {
   const response = await fetchImpl(`${SESSIONS_ENDPOINT}/${sessionId}`, {
+    headers: { Accept: "application/json" },
+  });
+  return readRecordingResponse(response);
+}
+
+export async function getRepeatedBssids(sessionIds, fetchImpl = fetch) {
+  const query = new URLSearchParams();
+  sessionIds.forEach((sessionId) => query.append("session_id", sessionId));
+  const response = await fetchImpl(`${BSSID_ANALYSIS_ENDPOINT}?${query.toString()}`, {
     headers: { Accept: "application/json" },
   });
   return readRecordingResponse(response);

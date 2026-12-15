@@ -3,6 +3,7 @@ import { NetworkTable } from "./components/NetworkTable.jsx";
 import { RecordingStatus } from "./components/RecordingStatus.jsx";
 import { RecoveryStatus } from "./components/RecoveryStatus.jsx";
 import { PastSessions } from "./components/PastSessions.jsx";
+import { SessionComparison } from "./components/SessionComparison.jsx";
 
 export default function App() {
   return (
@@ -34,6 +35,7 @@ export default function App() {
         <RecoveryStatus />
       </div>
       <PastSessions />
+      <SessionComparison />
       <NetworkTable />
     </main>
   );
