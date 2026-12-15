@@ -9,7 +9,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Literal
 
-from app.storage.models import ScanObservation, SessionMetadata
+from app.storage.models import ScanObservation, SessionInterruption, SessionMetadata
 from app.storage.naming import build_session_filename, build_temporary_session_filename
 
 
@@ -103,6 +103,20 @@ class TemporarySessionWriter:
             self._observations = observations
             self._scan_ids.add(observation.scan_id)
             self._bssids = bssids
+
+    def record_interruption(self, interruption: SessionInterruption) -> None:
+        """Durably add one interruption to the active session without adding a scan."""
+
+        if not isinstance(interruption, SessionInterruption):
+            raise TypeError("TemporarySessionWriter accepts SessionInterruption instances only.")
+
+        with self._lock:
+            self._require_active()
+            metadata = self._metadata.model_copy(
+                update={"interruptions": (*self._metadata.interruptions, interruption)}
+            )
+            self._write_replacement_snapshot(metadata, self._observations)
+            self._metadata = metadata
 
     def finalize(
         self,

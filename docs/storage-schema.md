@@ -85,6 +85,7 @@ session files:
 | `duration_seconds` | Optional non-negative integer. |
 | `scan_count` | Non-negative integer, initially zero. |
 | `unique_bssid_count` | Non-negative integer, initially zero. |
+| `interruptions` | Ordered list of zero or more interruption records. Each record has a UTC `occurred_at` timestamp and non-empty diagnostic `detail`; it never represents a scan. |
 | `status` | `active`, `completed`, `interrupted`, or `recovered`. Active sessions have no end time or duration; every other status requires both. |
 
 Session files will pair this metadata with an array of `ScanObservation` values.
@@ -100,9 +101,11 @@ an `observations` array of canonical `ScanObservation` values.
 The writer persists an empty active-session snapshot at construction. Each
 accepted append rewrites a complete replacement snapshot, flushes and
 synchronizes it, then replaces the active `.json.tmp` file. The snapshot updates
-`scan_count` and `unique_bssid_count` from the persisted observations. A
-duplicate scan ID is rejected for the active writer, and the existing temporary
-file remains unchanged.
+`scan_count` and `unique_bssid_count` from the persisted observations. It also
+persists interruption records separately when USB serial connectivity or the
+backend process interrupts an active recording; no placeholder observations are
+created for those gaps. A duplicate scan ID is rejected for the active writer,
+and the existing temporary file remains unchanged.
 
 Temporary files are intentionally retained when the writer stops unexpectedly.
 The recording session coordinator constructs this writer only after an explicit
@@ -115,7 +118,8 @@ finalization fails, it preserves the temporary session artifact for recovery.
 
 Calling `TemporarySessionWriter.finalize()` creates finalized metadata with an
 end timestamp, elapsed whole-second duration, persisted scan count, unique BSSID
-count, and final status (normally `completed`). It first writes and synchronizes
+count, ordered interruption records, and final status (normally `completed`, or
+`interrupted` when the user finalizes while the serial device remains absent). It first writes and synchronizes
 a separate replacement for the completed `.json` filename, then atomically
 publishes that file. Only after publication succeeds does it remove the
 recoverable `.json.tmp` file. A failure before publication leaves the active
@@ -204,6 +208,64 @@ callers must explicitly set `allow_nonfinal_issues=True` after reviewing the
 integrity report. This preserves the original file as evidence and prevents
 silent loss of non-final malformed data.
 
+## Session index and listing
+
+`GET /api/sessions` discovers session artifacts under `data/sessions/` without
+creating, rewriting, or deleting files. It returns compact metadata only:
+session ID, filename, label, start/end times, duration, scan count, unique BSSID
+count, status, and whether the artifact is temporary. Valid finalized `.json`
+and active `.json.tmp` artifacts are sorted newest-first by `started_at`.
+
+Temporary artifacts remain clearly marked with `is_temporary: true`; recovery
+actions continue to be handled exclusively through the recovery API. Invalid
+`.json` and `.json.tmp` artifacts remain in place and are returned as listing
+issues rather than preventing valid sessions from being discovered.
+
+## Safe session loading
+
+`GET /api/sessions/{session_id}` loads exactly one finalized `.json` artifact
+for historical analysis. It validates the schema version through the strict
+storage models, validates every observation, and verifies that the persisted
+scan count, unique-BSSID count, and scan IDs agree with the loaded observations.
+Temporary `.json.tmp` artifacts are not returned by this endpoint; callers must
+use the explicit recovery workflow first.
+
+The loader enforces a 16 MiB artifact-size limit before reading a session into
+memory. Missing artifacts return `404`; temporary or duplicate finalized
+artifacts return `409`; malformed artifacts return `422`; and artifacts over the
+limit return `413`. The endpoint does not create, rewrite, repair, or delete
+storage artifacts.
+
+## Repeated BSSID analysis
+
+`GET /api/analysis/bssids` accepts one or more `session_id` query parameters and
+loads only those finalized sessions through the safe session loader. It returns
+one deterministic entry for every BSSID observed in at least two scans. A BSSID
+entry includes its scan count, session count, first and last observed timestamps,
+selected-session labels, sorted observed channels, RSSI minimum/maximum/mean,
+and scan frequency/timestamps for each source session.
+
+Each BSSID is counted at most once per scan, even if an invalidly duplicated
+network row appears in the source observation. Empty scans and sessions that do
+not contain a BSSID do not contribute to its frequency. Results are sorted by
+descending session count, descending scan count, then BSSID. The analysis is
+read-only and rejects duplicate requested session IDs. Per-session frequency
+entries are sorted by session ID for stable traceability.
+
+## Repeated SSID analysis
+
+`GET /api/analysis/ssids` accepts the same selected `session_id` parameters as
+the BSSID endpoint, but groups non-empty network names by SSID and returns the
+sorted distinct BSSID set behind each name. It reports whether a name has more
+than one BSSID, so an SSID recurrence is never presented as proof of a unique
+device identity. The response explicitly states that SSID matches are weaker
+evidence than BSSID matches.
+
+An empty SSID is marked with `is_hidden: true` and grouped by its BSSID rather
+than with every other hidden network. This prevents anonymous networks from
+being accidentally merged. As with BSSID analysis, results require presence in
+at least two scans, count an SSID at most once per scan, and are read-only.
+
 ## Recovery status
 
 `RecoveryStatus` is a schema-versioned record for temporary-session recovery:
@@ -218,3 +280,19 @@ silent loss of non-final malformed data.
 
 Later storage tasks determine where recovery records live and how they are
 created; this task only establishes their validated format.
+
+## Interrupted-session recovery workflow
+
+At backend startup, `SessionRecoveryService` scans `data/sessions/` for
+`*.json.tmp` artifacts without modifying them. Valid active-session snapshots
+are listed as pending recoveries; invalid temporary artifacts remain in place
+and are exposed as validation issues. No recovery action is automatic.
+
+An explicit `recover` action writes a durable `RecoveryStatus` under
+`data/recovery/<session-id>.json`, atomically publishes the original
+observations as the normal finalized session filename with status `recovered`,
+then removes the temporary source only after publication succeeds. Explicit
+`keep` and `abandon` actions write `pending` or `discarded` recovery status
+records, respectively, but intentionally retain the `.json.tmp` artifact for
+manual inspection. The local API exposes this workflow through
+`GET /api/recovery/sessions` and `POST /api/recovery/sessions/{session_id}`.

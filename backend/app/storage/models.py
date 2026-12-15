@@ -53,6 +53,18 @@ class ScanObservation(StorageModel):
         return _require_utc_timestamp(value)
 
 
+class SessionInterruption(StorageModel):
+    """One recorded gap in an active session caused by transport or process interruption."""
+
+    occurred_at: datetime
+    detail: Annotated[str, Field(min_length=1)]
+
+    @field_validator("occurred_at")
+    @classmethod
+    def validate_occurred_at(cls, value: datetime) -> datetime:
+        return _require_utc_timestamp(value)
+
+
 class SessionMetadata(StorageModel):
     """Session-level metadata shared by temporary and finalized session files."""
 
@@ -65,6 +77,7 @@ class SessionMetadata(StorageModel):
     duration_seconds: Annotated[int | None, Field(ge=0)] = None
     scan_count: Annotated[int, Field(ge=0)] = 0
     unique_bssid_count: Annotated[int, Field(ge=0)] = 0
+    interruptions: tuple[SessionInterruption, ...] = ()
     status: SessionStatus
 
     @field_validator("started_at", "ended_at")

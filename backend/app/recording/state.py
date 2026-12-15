@@ -83,8 +83,20 @@ class RecordingStateMachine:
         """Set the stop boundary before pending observations are finalized."""
 
         with self._lock:
-            self._require_state(RecordingState.RECORDING, "stop recording")
+            if self._state not in (RecordingState.RECORDING, RecordingState.INTERRUPTED):
+                raise InvalidRecordingTransitionError(
+                    f"Cannot stop recording while recording state is {self._state.value}."
+                )
             self._state = RecordingState.STOPPING
+            return self._details_unlocked()
+
+    def resume(self) -> RecordingStateDetails:
+        """Resume the preserved session identity after its serial connection returns."""
+
+        with self._lock:
+            self._require_state(RecordingState.INTERRUPTED, "resume recording")
+            self._state = RecordingState.RECORDING
+            self._detail = None
             return self._details_unlocked()
 
     def begin_finalization(self) -> RecordingStateDetails:

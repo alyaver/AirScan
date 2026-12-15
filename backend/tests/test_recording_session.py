@@ -198,3 +198,48 @@ def test_finalization_failure_preserves_recovery_session_and_error_identity(
     assert coordinator.record_scan(
         observation(2, datetime(2026, 11, 29, 18, 30, 7, tzinfo=timezone.utc))
     ) is False
+
+
+def test_interrupt_preserves_temporary_session_and_resumes_the_same_identity(tmp_path: Path) -> None:
+    tracker = connected_tracker()
+    coordinator = build_coordinator(tmp_path, tracker)
+    start_result = coordinator.start("Baseline")
+    first_observation = observation(1, datetime(2026, 11, 29, 18, 30, 6, tzinfo=timezone.utc))
+
+    assert coordinator.record_scan(first_observation) is True
+    assert coordinator.interrupt("Serial device disconnected.") is True
+    assert coordinator.state_machine.details().state is RecordingState.INTERRUPTED
+    assert coordinator.state_machine.details().session_id == SESSION_ID
+    assert coordinator.record_scan(
+        observation(2, datetime(2026, 11, 29, 18, 30, 7, tzinfo=timezone.utc))
+    ) is False
+    assert coordinator.metadata is not None
+    assert coordinator.metadata.interruptions[0].detail == "Serial device disconnected."
+    assert start_result.temporary_session_path.exists()
+
+    tracker.record_lifecycle("connected", "COM7")
+    assert coordinator.resume_if_available() is True
+    assert coordinator.state_machine.details().state is RecordingState.RECORDING
+    assert coordinator.state_machine.details().session_id == SESSION_ID
+    assert coordinator.record_scan(
+        observation(3, datetime(2026, 11, 29, 18, 30, 8, tzinfo=timezone.utc))
+    ) is True
+    assert coordinator.metadata is not None
+    assert coordinator.metadata.scan_count == 2
+    assert len(coordinator.metadata.interruptions) == 1
+
+
+def test_stop_while_interrupted_finalizes_without_creating_gap_scans(tmp_path: Path) -> None:
+    coordinator = build_coordinator(tmp_path)
+    start_result = coordinator.start("Unknown")
+    coordinator.record_scan(observation(1, datetime(2026, 11, 29, 18, 30, 6, tzinfo=timezone.utc)))
+
+    assert coordinator.interrupt("Backend shutdown.") is True
+    stop_result = coordinator.stop()
+
+    assert stop_result.metadata.status == "interrupted"
+    assert stop_result.metadata.scan_count == 1
+    assert stop_result.metadata.interruptions[0].detail == "Backend shutdown."
+    assert start_result.temporary_session_path.exists() is False
+    assert stop_result.finalized_session_path.exists()
+    assert inspect_storage_consistency(tmp_path / "recording-data").is_consistent is True

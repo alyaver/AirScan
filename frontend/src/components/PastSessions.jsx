@@ -1,0 +1,212 @@
+import { useEffect, useMemo, useState } from "react";
+
+import { getSession, getSessions } from "../api/client.js";
+
+const INITIAL_INDEX = { sessions: [], issues: [] };
+
+function formatTimestamp(value) {
+  if (!value) {
+    return "Not finalized";
+  }
+
+  const timestamp = new Date(value);
+  return Number.isNaN(timestamp.getTime()) ? "Unknown" : timestamp.toLocaleString();
+}
+
+function formatDuration(seconds) {
+  if (!Number.isInteger(seconds) || seconds < 0) {
+    return "—";
+  }
+
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const remainingSeconds = seconds % 60;
+  return `${hours}:${String(minutes).padStart(2, "0")}:${String(remainingSeconds).padStart(2, "0")}`;
+}
+
+function networkName(ssid) {
+  return ssid === "" ? "Hidden network" : ssid;
+}
+
+export function PastSessions() {
+  const [index, setIndex] = useState(INITIAL_INDEX);
+  const [selectedSession, setSelectedSession] = useState(null);
+  const [selectedScanId, setSelectedScanId] = useState(null);
+  const [error, setError] = useState(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isLoadingSession, setIsLoadingSession] = useState(false);
+
+  async function loadIndex() {
+    setError(null);
+    setIsLoading(true);
+    try {
+      setIndex(await getSessions());
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    loadIndex();
+  }, []);
+
+  async function openSession(sessionId) {
+    setError(null);
+    setIsLoadingSession(true);
+    try {
+      const session = await getSession(sessionId);
+      setSelectedSession(session);
+      setSelectedScanId(session.observations[0]?.scan_id ?? null);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setIsLoadingSession(false);
+    }
+  }
+
+  const selectedObservation = useMemo(
+    () => selectedSession?.observations.find((observation) => observation.scan_id === selectedScanId) ?? null,
+    [selectedScanId, selectedSession],
+  );
+
+  return (
+    <section className="panel sessions-panel" aria-labelledby="sessions-heading">
+      <div className="panel-heading">
+        <div>
+          <p className="panel-kicker">Recorded history</p>
+          <h2 id="sessions-heading">Past sessions</h2>
+        </div>
+        <div className="sessions-heading-actions">
+          <span className="count-badge">{index.sessions.length} saved</span>
+          <button className="button button-quiet" type="button" onClick={loadIndex} disabled={isLoading}>
+            {isLoading ? "Refreshing…" : "Refresh"}
+          </button>
+        </div>
+      </div>
+
+      {isLoading ? <p className="empty-state">Loading recorded sessions…</p> : null}
+      {!isLoading && index.sessions.length === 0 ? (
+        <p className="empty-state">No recorded sessions have been finalized yet.</p>
+      ) : null}
+
+      {index.sessions.length > 0 ? (
+        <div className="sessions-layout">
+          <div className="session-list" aria-label="Recorded sessions">
+            {index.sessions.map((session) => {
+              const isSelected = selectedSession?.metadata.session_id === session.session_id;
+              return (
+                <article className={`session-list-item ${isSelected ? "session-list-item-selected" : ""}`} key={session.session_id}>
+                  <div className="session-list-main">
+                    <div>
+                      <h3>{session.label}</h3>
+                      <p>{formatTimestamp(session.started_at)}</p>
+                    </div>
+                    <span className={`session-status session-status-${session.is_temporary ? "temporary" : session.status}`}>
+                      {session.is_temporary ? "Recovery needed" : session.status}
+                    </span>
+                  </div>
+                  <p className="session-list-stats">
+                    {session.scan_count} scans · {session.unique_bssid_count} BSSIDs · {formatDuration(session.duration_seconds)}
+                  </p>
+                  {session.is_temporary ? (
+                    <p className="session-list-note">Resolve this item in Session recovery before opening it.</p>
+                  ) : (
+                    <button className="button button-quiet" type="button" onClick={() => openSession(session.session_id)} disabled={isLoadingSession}>
+                      {isSelected ? "Open" : "View session"}
+                    </button>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+
+          <div className="session-detail" aria-live="polite">
+            {isLoadingSession ? <p className="empty-state">Loading selected recording…</p> : null}
+            {!isLoadingSession && !selectedSession ? (
+              <p className="empty-state">Choose a completed session to inspect its scans and captured networks.</p>
+            ) : null}
+            {!isLoadingSession && selectedSession ? (
+              <>
+                <div className="session-detail-heading">
+                  <div>
+                    <p className="panel-kicker">Selected recording</p>
+                    <h3>{selectedSession.metadata.label}</h3>
+                  </div>
+                  <span className={`session-status session-status-${selectedSession.metadata.status}`}>
+                    {selectedSession.metadata.status}
+                  </span>
+                </div>
+                <dl className="session-details">
+                  <div><dt>Started</dt><dd>{formatTimestamp(selectedSession.metadata.started_at)}</dd></div>
+                  <div><dt>Ended</dt><dd>{formatTimestamp(selectedSession.metadata.ended_at)}</dd></div>
+                  <div><dt>Duration</dt><dd>{formatDuration(selectedSession.metadata.duration_seconds)}</dd></div>
+                  <div><dt>Scans</dt><dd>{selectedSession.metadata.scan_count}</dd></div>
+                  <div><dt>Unique BSSIDs</dt><dd>{selectedSession.metadata.unique_bssid_count}</dd></div>
+                  <div><dt>Interruptions</dt><dd>{selectedSession.metadata.interruptions.length}</dd></div>
+                </dl>
+                <p className="session-notes"><strong>Notes:</strong> {selectedSession.metadata.notes || "None"}</p>
+
+                {selectedSession.observations.length === 0 ? (
+                  <p className="empty-state">This session finalized without any completed scans.</p>
+                ) : (
+                  <>
+                    <h3 className="session-section-heading">Captured scans</h3>
+                    <div className="table-wrap">
+                      <table>
+                        <thead><tr><th scope="col">Scan</th><th scope="col">Recorded</th><th scope="col">Networks</th><th scope="col">Inspect</th></tr></thead>
+                        <tbody>
+                          {selectedSession.observations.map((observation) => (
+                            <tr key={observation.scan_id}>
+                              <td>{observation.scan_id}</td>
+                              <td>{formatTimestamp(observation.recorded_at)}</td>
+                              <td>{observation.networks.length}</td>
+                              <td><button className="button button-quiet" type="button" onClick={() => setSelectedScanId(observation.scan_id)} disabled={selectedScanId === observation.scan_id}>View networks</button></td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {selectedObservation ? (
+                      <div className="selected-scan">
+                        <div className="session-detail-heading">
+                          <h3>Scan {selectedObservation.scan_id} networks</h3>
+                          <span className="count-badge">{selectedObservation.networks.length} detected</span>
+                        </div>
+                        {selectedObservation.networks.length === 0 ? (
+                          <p className="empty-state">No networks were found in this completed scan.</p>
+                        ) : (
+                          <div className="table-wrap">
+                            <table>
+                              <thead><tr><th scope="col">SSID</th><th scope="col">BSSID</th><th scope="col">RSSI</th><th scope="col">Channel</th><th scope="col">Encryption</th></tr></thead>
+                              <tbody>
+                                {selectedObservation.networks.map((network) => (
+                                  <tr key={network.bssid}>
+                                    <td title={networkName(network.ssid)}>{networkName(network.ssid)}</td>
+                                    <td>{network.bssid}</td>
+                                    <td>{network.rssi_dbm} dBm</td>
+                                    <td>{network.channel}</td>
+                                    <td>{network.encryption}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                      </div>
+                    ) : null}
+                  </>
+                )}
+              </>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {index.issues.map((issue) => <p className="alert" key={issue.filename} role="alert">Could not validate {issue.filename}: {issue.detail}</p>)}
+      {error ? <p className="alert" role="alert">{error}</p> : null}
+    </section>
+  );
+}

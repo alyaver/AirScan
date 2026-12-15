@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 from queue import Empty
 from typing import Any, AsyncIterator
 
-from fastapi import FastAPI, HTTPException, Response, WebSocket, WebSocketDisconnect, status
+from fastapi import FastAPI, HTTPException, Query, Response, WebSocket, WebSocketDisconnect, status
 from pydantic import BaseModel, Field
 
 from app.config import Settings, get_settings
+from app.analysis.bssids import BssidMetric, BssidSessionFrequency, RepeatedBssidAnalyzer
+from app.analysis.ssids import RepeatedSsidAnalyzer, SsidMetric, SsidSessionFrequency
 from app.live.events import LiveEventBroker
 from app.recording.session import RecordingSessionCoordinator, RecordingUnavailableError
 from app.recording.state import InvalidRecordingTransitionError, RecordingState
@@ -21,9 +23,25 @@ from app.serial.manager import (
     SerialPortDetails,
     SerialPortManager,
 )
-from app.serial.protocol import NetworkObservation, ProtocolParser
+from app.serial.protocol import NetworkObservation, ProtocolMessage, ProtocolParser, ScanResultMessage
 from app.serial.state import ConnectionState, ConnectionStateTracker
-from app.storage.models import SessionLabel, SessionMetadata
+from app.storage.models import ScanObservation, SessionId, SessionLabel, SessionMetadata
+from app.storage.recovery import (
+    RecoveryConflictError,
+    RecoveryNotFoundError,
+    RecoveryReport,
+    SessionRecoveryService,
+)
+from app.storage.session_index import SessionIndex, SessionIndexService
+from app.storage.session_loader import (
+    LoadedSession,
+    SessionLoadAmbiguityError,
+    SessionLoader,
+    SessionLoadNotFoundError,
+    SessionLoadTemporaryError,
+    SessionLoadTooLargeError,
+    SessionLoadValidationError,
+)
 
 
 class HealthResponse(BaseModel):
@@ -141,6 +159,143 @@ class RecordingStatusResponse(BaseModel):
     started_at: datetime | None
     detail: str | None
     metadata: SessionMetadata | None
+    elapsed_seconds: int | None
+
+
+class RecoverySessionResponse(BaseModel):
+    """One user-visible temporary session that requires an explicit recovery decision."""
+
+    session_id: str
+    label: SessionLabel
+    started_at: datetime
+    scan_count: int
+    unique_bssid_count: int
+    interruption_count: int
+    recovery_status: str
+    detail: str | None
+
+
+class RecoveryIssueResponse(BaseModel):
+    """A retained temporary artifact that cannot currently be validated."""
+
+    filename: str
+    detail: str
+
+
+class RecoveryReportResponse(BaseModel):
+    """All recoverable crash artifacts and non-destructive validation issues."""
+
+    sessions: list[RecoverySessionResponse]
+    issues: list[RecoveryIssueResponse]
+
+
+class RecoveryActionRequest(BaseModel):
+    """An explicit action for one discovered recovery artifact."""
+
+    action: str
+
+
+class SessionSummaryResponse(BaseModel):
+    """Compact metadata for one previously recorded session artifact."""
+
+    session_id: str
+    filename: str
+    label: SessionLabel
+    started_at: datetime
+    ended_at: datetime | None
+    duration_seconds: int | None
+    scan_count: int
+    unique_bssid_count: int
+    status: str
+    is_temporary: bool
+
+
+class SessionIndexIssueResponse(BaseModel):
+    """A retained session artifact that could not be validated for listing."""
+
+    filename: str
+    detail: str
+
+
+class SessionIndexResponse(BaseModel):
+    """All discoverable session summaries and non-fatal invalid-artifact issues."""
+
+    sessions: list[SessionSummaryResponse]
+    issues: list[SessionIndexIssueResponse]
+
+
+class SessionLoadResponse(BaseModel):
+    """One validated finalized session and all of its observations for analysis."""
+
+    metadata: SessionMetadata
+    observations: list[ScanObservation]
+
+
+class BssidSessionFrequencyResponse(BaseModel):
+    """One selected session's scan evidence for an analyzed BSSID."""
+
+    session_id: str
+    label: SessionLabel
+    scan_count: int
+    first_observed_at: datetime
+    last_observed_at: datetime
+
+
+class BssidMetricResponse(BaseModel):
+    """Frequency, provenance, channel, and signal summary for a repeated BSSID."""
+
+    bssid: str
+    scan_count: int
+    session_count: int
+    first_observed_at: datetime
+    last_observed_at: datetime
+    labels: list[SessionLabel]
+    channels: list[int]
+    rssi_min_dbm: int
+    rssi_max_dbm: int
+    rssi_mean_dbm: float
+    session_frequencies: list[BssidSessionFrequencyResponse]
+
+
+class RepeatedBssidAnalysisResponse(BaseModel):
+    """Repeated BSSID evidence across the explicitly requested session artifacts."""
+
+    session_ids: list[str]
+    bssids: list[BssidMetricResponse]
+
+
+class SsidSessionFrequencyResponse(BaseModel):
+    """One selected session's scan evidence for an analyzed SSID grouping."""
+
+    session_id: str
+    label: SessionLabel
+    scan_count: int
+    first_observed_at: datetime
+    last_observed_at: datetime
+
+
+class SsidMetricResponse(BaseModel):
+    """SSID recurrence evidence, explicitly weaker than a BSSID device match."""
+
+    ssid: str
+    is_hidden: bool
+    scan_count: int
+    session_count: int
+    distinct_bssid_count: int
+    bssids: list[str]
+    has_multiple_bssids: bool
+    first_observed_at: datetime
+    last_observed_at: datetime
+    labels: list[SessionLabel]
+    session_frequencies: list[SsidSessionFrequencyResponse]
+
+
+class RepeatedSsidAnalysisResponse(BaseModel):
+    """Repeated SSID evidence across selected finalized sessions, not device identity."""
+
+    session_ids: list[str]
+    ssids: list[SsidMetricResponse]
+    evidence_note: str
 
 
 def _live_event_payload(
@@ -177,6 +332,7 @@ def create_app(
         """Open only an explicitly configured port and always release it on exit."""
 
         manager: SerialPortManager = application.state.serial_manager
+        application.state.recovery_report = application.state.recovery_service.inspect()
         if resolved_settings.serial_port:
             try:
                 manager.connect(resolved_settings.serial_port)
@@ -188,6 +344,7 @@ def create_app(
         try:
             yield
         finally:
+            application.state.recording_coordinator.interrupt("Backend shutdown.")
             manager.close()
 
     application = FastAPI(
@@ -204,6 +361,11 @@ def create_app(
         resolved_settings.data_dir,
         application.state.connection_state,
     )
+    application.state.recovery_service = SessionRecoveryService(resolved_settings.data_dir)
+    application.state.session_index_service = SessionIndexService(resolved_settings.data_dir)
+    application.state.session_loader = SessionLoader(resolved_settings.data_dir)
+    application.state.repeated_bssid_analyzer = RepeatedBssidAnalyzer()
+    application.state.repeated_ssid_analyzer = RepeatedSsidAnalyzer()
 
     def publish_live_event(
         event_type: str,
@@ -215,16 +377,72 @@ def create_app(
             _live_event_payload(event_type, application.state.connection_state)
         )
 
+    def recording_status_response() -> RecordingStatusResponse:
+        """Create the current typed recording lifecycle snapshot."""
+
+        coordinator: RecordingSessionCoordinator = application.state.recording_coordinator
+        details = coordinator.state_machine.details()
+        return RecordingStatusResponse(
+            **details.__dict__,
+            metadata=coordinator.metadata,
+            elapsed_seconds=coordinator.elapsed_seconds,
+        )
+
+    def publish_recording_status() -> None:
+        """Publish a bounded recording update without coupling it to serial ingestion."""
+
+        application.state.live_event_broker.publish(
+            {
+                "event_type": "recording_status",
+                "recording": recording_status_response().model_dump(mode="json"),
+            }
+        )
+
     application.state.connection_state.set_event_handler(publish_live_event)
+
+    def handle_serial_lifecycle(
+        event: str,
+        selected_port: str | None,
+        error: Exception | None,
+    ) -> None:
+        """Keep serial and recording lifecycles coordinated without fabricating scans."""
+
+        application.state.connection_state.record_lifecycle(event, selected_port, error)
+        coordinator: RecordingSessionCoordinator = application.state.recording_coordinator
+        if event == "connected":
+            coordinator.resume_if_available()
+        elif event == "disconnected":
+            coordinator.interrupt("Serial device disconnected.")
+        elif event == "error":
+            detail = str(error) if error is not None else "Serial connection failed."
+            coordinator.interrupt(f"Serial connection error: {detail}")
+        publish_recording_status()
+
+    def handle_protocol_message(message: ProtocolMessage) -> None:
+        """Update live state, then persist accepted successful scans when recording is active."""
+
+        application.state.connection_state.record_message(message)
+        if isinstance(message, ScanResultMessage):
+            accepted = application.state.recording_coordinator.record_scan(
+                ScanObservation(
+                    recorded_at=datetime.now(timezone.utc),
+                    scan_id=message.scan_id,
+                    networks=message.networks,
+                )
+            )
+            if accepted:
+                publish_recording_status()
+
     application.state.protocol_parser = protocol_parser or ProtocolParser(
-        message_handler=application.state.connection_state.record_message
+        message_handler=handle_protocol_message
     )
     application.state.serial_manager = serial_manager or SerialPortManager(
         baud_rate=resolved_settings.serial_baud_rate,
         selected_port=resolved_settings.serial_port,
         line_handler=application.state.protocol_parser.parse_line,
-        lifecycle_handler=application.state.connection_state.record_lifecycle,
+        lifecycle_handler=handle_serial_lifecycle,
     )
+    application.state.serial_manager.set_lifecycle_handler(handle_serial_lifecycle)
 
     @application.get("/api/health", response_model=HealthResponse, tags=["system"])
     def health() -> HealthResponse:
@@ -246,8 +464,107 @@ def create_app(
         """Return recording state and active metadata without changing recording."""
 
         coordinator: RecordingSessionCoordinator = application.state.recording_coordinator
-        details = coordinator.state_machine.details()
-        return RecordingStatusResponse(**details.__dict__, metadata=coordinator.metadata)
+        return recording_status_response()
+
+    @application.get(
+        "/api/sessions",
+        response_model=SessionIndexResponse,
+        tags=["sessions"],
+    )
+    def sessions() -> SessionIndexResponse:
+        """List finalized and recoverable session metadata without loading observations."""
+
+        service: SessionIndexService = application.state.session_index_service
+        return _session_index_response(service.inspect())
+
+    @application.get(
+        "/api/sessions/{session_id}",
+        response_model=SessionLoadResponse,
+        tags=["sessions"],
+    )
+    def session(session_id: SessionId) -> SessionLoadResponse:
+        """Load one finalized session's validated observations for later analysis."""
+
+        loader: SessionLoader = application.state.session_loader
+        try:
+            return _session_load_response(loader.load(session_id))
+        except SessionLoadNotFoundError as error:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error)) from error
+        except SessionLoadTemporaryError as error:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
+        except SessionLoadAmbiguityError as error:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
+        except SessionLoadTooLargeError as error:
+            raise HTTPException(status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail=str(error)) from error
+        except SessionLoadValidationError as error:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from error
+
+    @application.get(
+        "/api/analysis/bssids",
+        response_model=RepeatedBssidAnalysisResponse,
+        tags=["analysis"],
+    )
+    def repeated_bssids(
+        session_id: list[SessionId] = Query(min_length=1),
+    ) -> RepeatedBssidAnalysisResponse:
+        """Analyze repeated BSSIDs across the selected finalized session artifacts."""
+
+        if len(set(session_id)) != len(session_id):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Each analysis session ID must be requested at most once.",
+            )
+        loader: SessionLoader = application.state.session_loader
+        try:
+            loaded_sessions = tuple(loader.load(identifier) for identifier in session_id)
+        except SessionLoadNotFoundError as error:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error)) from error
+        except (SessionLoadTemporaryError, SessionLoadAmbiguityError) as error:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
+        except SessionLoadTooLargeError as error:
+            raise HTTPException(status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail=str(error)) from error
+        except SessionLoadValidationError as error:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from error
+
+        analyzer: RepeatedBssidAnalyzer = application.state.repeated_bssid_analyzer
+        return RepeatedBssidAnalysisResponse(
+            session_ids=session_id,
+            bssids=[_bssid_metric_response(metric) for metric in analyzer.analyze(loaded_sessions)],
+        )
+
+    @application.get(
+        "/api/analysis/ssids",
+        response_model=RepeatedSsidAnalysisResponse,
+        tags=["analysis"],
+    )
+    def repeated_ssids(
+        session_id: list[SessionId] = Query(min_length=1),
+    ) -> RepeatedSsidAnalysisResponse:
+        """Analyze repeated SSIDs while preserving distinct BSSID evidence."""
+
+        if len(set(session_id)) != len(session_id):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Each analysis session ID must be requested at most once.",
+            )
+        loader: SessionLoader = application.state.session_loader
+        try:
+            loaded_sessions = tuple(loader.load(identifier) for identifier in session_id)
+        except SessionLoadNotFoundError as error:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error)) from error
+        except (SessionLoadTemporaryError, SessionLoadAmbiguityError) as error:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
+        except SessionLoadTooLargeError as error:
+            raise HTTPException(status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail=str(error)) from error
+        except SessionLoadValidationError as error:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from error
+
+        analyzer: RepeatedSsidAnalyzer = application.state.repeated_ssid_analyzer
+        return RepeatedSsidAnalysisResponse(
+            session_ids=session_id,
+            ssids=[_ssid_metric_response(metric) for metric in analyzer.analyze(loaded_sessions)],
+            evidence_note="SSID matches are weaker evidence than BSSID matches and do not identify a unique device.",
+        )
 
     @application.post(
         "/api/recording/start",
@@ -264,8 +581,65 @@ def create_app(
         except (RecordingUnavailableError, InvalidRecordingTransitionError) as error:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
 
-        details = coordinator.state_machine.details()
-        return RecordingStatusResponse(**details.__dict__, metadata=coordinator.metadata)
+        response = recording_status_response()
+        publish_recording_status()
+        return response
+
+    @application.get(
+        "/api/recovery/sessions",
+        response_model=RecoveryReportResponse,
+        tags=["recovery"],
+    )
+    def recoverable_sessions() -> RecoveryReportResponse:
+        """List preserved crash-left temporary sessions without changing any artifact."""
+
+        service: SessionRecoveryService = application.state.recovery_service
+        application.state.recovery_report = service.inspect()
+        return _recovery_report_response(application.state.recovery_report)
+
+    @application.post(
+        "/api/recovery/sessions/{session_id}",
+        response_model=RecoverySessionResponse,
+        tags=["recovery"],
+    )
+    def resolve_recoverable_session(
+        session_id: str,
+        request: RecoveryActionRequest,
+    ) -> RecoverySessionResponse:
+        """Explicitly recover, keep, or abandon one temporary session artifact."""
+
+        if request.action not in {"recover", "keep", "abandon"}:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Recovery action must be recover, keep, or abandon.",
+            )
+        service: SessionRecoveryService = application.state.recovery_service
+        try:
+            recovered = service.resolve(session_id, request.action)
+        except RecoveryNotFoundError as error:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error)) from error
+        except RecoveryConflictError as error:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
+        application.state.recovery_report = service.inspect()
+        return _recovery_session_response(recovered)
+
+    @application.post(
+        "/api/recording/stop",
+        response_model=RecordingStatusResponse,
+        tags=["recording"],
+    )
+    def stop_recording() -> RecordingStatusResponse:
+        """Finalize the active recording session without stopping live monitoring."""
+
+        coordinator: RecordingSessionCoordinator = application.state.recording_coordinator
+        try:
+            coordinator.stop()
+        except InvalidRecordingTransitionError as error:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
+
+        response = recording_status_response()
+        publish_recording_status()
+        return response
 
     @application.get(
         "/api/serial/ports",
@@ -420,6 +794,116 @@ def create_app(
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     return application
+
+
+def _recovery_session_response(session: Any) -> RecoverySessionResponse:
+    """Convert a validated storage recovery candidate into its public API shape."""
+
+    return RecoverySessionResponse(
+        session_id=session.metadata.session_id,
+        label=session.metadata.label,
+        started_at=session.metadata.started_at,
+        scan_count=session.metadata.scan_count,
+        unique_bssid_count=session.metadata.unique_bssid_count,
+        interruption_count=len(session.metadata.interruptions),
+        recovery_status=session.recovery_status.status,
+        detail=session.recovery_status.detail,
+    )
+
+
+def _session_index_response(index: SessionIndex) -> SessionIndexResponse:
+    """Convert storage session discovery without exposing local filesystem paths."""
+
+    return SessionIndexResponse(
+        sessions=[
+            SessionSummaryResponse(
+                session_id=session.metadata.session_id,
+                filename=session.path.name,
+                label=session.metadata.label,
+                started_at=session.metadata.started_at,
+                ended_at=session.metadata.ended_at,
+                duration_seconds=session.metadata.duration_seconds,
+                scan_count=session.metadata.scan_count,
+                unique_bssid_count=session.metadata.unique_bssid_count,
+                status=session.metadata.status,
+                is_temporary=session.is_temporary,
+            )
+            for session in index.sessions
+        ],
+        issues=[
+            SessionIndexIssueResponse(filename=issue.path.name, detail=issue.detail)
+            for issue in index.issues
+        ],
+    )
+
+
+def _session_load_response(session: LoadedSession) -> SessionLoadResponse:
+    """Convert a validated storage session without exposing its local path."""
+
+    return SessionLoadResponse(metadata=session.metadata, observations=list(session.observations))
+
+
+def _bssid_metric_response(metric: BssidMetric) -> BssidMetricResponse:
+    """Convert deterministic analysis evidence into the public API shape."""
+
+    return BssidMetricResponse(
+        bssid=metric.bssid,
+        scan_count=metric.scan_count,
+        session_count=metric.session_count,
+        first_observed_at=metric.first_observed_at,
+        last_observed_at=metric.last_observed_at,
+        labels=list(metric.labels),
+        channels=list(metric.channels),
+        rssi_min_dbm=metric.rssi_min_dbm,
+        rssi_max_dbm=metric.rssi_max_dbm,
+        rssi_mean_dbm=metric.rssi_mean_dbm,
+        session_frequencies=[
+            BssidSessionFrequencyResponse(
+                session_id=frequency.session_id,
+                label=frequency.label,
+                scan_count=frequency.scan_count,
+                first_observed_at=frequency.first_observed_at,
+                last_observed_at=frequency.last_observed_at,
+            )
+            for frequency in metric.session_frequencies
+        ],
+    )
+
+
+def _ssid_metric_response(metric: SsidMetric) -> SsidMetricResponse:
+    """Convert SSID recurrence evidence without implying a device identity."""
+
+    return SsidMetricResponse(
+        ssid=metric.ssid,
+        is_hidden=metric.is_hidden,
+        scan_count=metric.scan_count,
+        session_count=metric.session_count,
+        distinct_bssid_count=metric.distinct_bssid_count,
+        bssids=list(metric.bssids),
+        has_multiple_bssids=metric.has_multiple_bssids,
+        first_observed_at=metric.first_observed_at,
+        last_observed_at=metric.last_observed_at,
+        labels=list(metric.labels),
+        session_frequencies=[
+            SsidSessionFrequencyResponse(
+                session_id=frequency.session_id,
+                label=frequency.label,
+                scan_count=frequency.scan_count,
+                first_observed_at=frequency.first_observed_at,
+                last_observed_at=frequency.last_observed_at,
+            )
+            for frequency in metric.session_frequencies
+        ],
+    )
+
+
+def _recovery_report_response(report: RecoveryReport) -> RecoveryReportResponse:
+    """Convert recovery discovery details without exposing local filesystem paths."""
+
+    return RecoveryReportResponse(
+        sessions=[_recovery_session_response(session) for session in report.sessions],
+        issues=[RecoveryIssueResponse(filename=issue.path.name, detail=issue.detail) for issue in report.issues],
+    )
 
 
 app = create_app()

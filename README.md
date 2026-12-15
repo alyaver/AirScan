@@ -31,10 +31,15 @@ The dashboard provides an explicit Start Recording action with an approved
 session label and optional notes. The backend persists that metadata in a new
 recoverable temporary session with a UUID4 identity. The recording coordinator
 can also stop at a serialized scan boundary and atomically finalize a session
-without closing the serial device. Live monitoring remains independent and
-never starts recording by itself. Dashboard Stop controls, live-scan recording
-integration, counters, and interruption recovery are implemented in later
-recording tasks.
+without closing the serial device. Accepted live scan results are recorded only
+during an active session, while live monitoring itself never starts recording.
+The dashboard provides Start/Stop controls and reports backend-authoritative
+session duration, scan count, and unique BSSID count. A serial disconnect or
+backend shutdown preserves the current temporary session, records an
+interruption without fabricating scans, and resumes the same session after a
+serial reconnection. On startup, the backend also discovers crash-left temporary
+sessions. The dashboard exposes explicit Recover, Keep for inspection, and
+Abandon actions; it never silently removes recovery artifacts.
 
 ## Run the local application
 
@@ -83,10 +88,40 @@ does not claim that the ESP32 is associated with a Wi-Fi network. After an
 unexpected serial error, the selected port is retained and can be retried with
 `POST /api/serial/reconnect`.
 
+## Recording recovery
+
+`GET /api/recovery/sessions` lists valid crash-left `.json.tmp` session files
+and retained files that cannot be safely validated. `POST /api/recovery/sessions/{session_id}`
+requires a JSON action of `recover`, `keep`, or `abandon`. Recover atomically
+publishes a finalized session with status `recovered` and preserves all valid
+observations. Keep and Abandon leave the temporary artifact intact while storing
+the explicit user decision under `data/recovery/`.
+
 `GET /api/device/status` adds parser and reader diagnostics to this state, and
 `GET /api/scans/latest` returns the latest accepted terminal scan (normalized
 network observations or its terminal scan error). These are process-memory
-snapshots only; recording/session history is not implemented yet.
+snapshots; completed recording artifacts are stored separately in `master.jsonl`
+and finalized session files.
+
+`GET /api/sessions` provides a read-only, newest-first index of finalized
+session metadata and crash-left temporary sessions. It does not load observations
+for analysis, marks temporary artifacts with `is_temporary`, and reports invalid
+session files separately without hiding or changing them.
+
+`GET /api/sessions/{session_id}` loads one finalized session for analysis and
+strictly validates its versioned metadata, observations, declared counters, and
+scan IDs. Temporary sessions must first be handled through recovery. The loader
+rejects malformed, duplicate, and oversized artifacts with controlled errors.
+
+`GET /api/analysis/bssids` accepts one or more repeated `session_id` query
+parameters and returns BSSIDs observed in at least two scans across those
+selected finalized sessions. Each result separates scan and session counts and
+includes per-session timestamps, labels, observed channels, and RSSI summaries.
+
+`GET /api/analysis/ssids` provides complementary SSID recurrence metrics while
+retaining every distinct BSSID behind a name. SSID matches are explicitly weaker
+evidence than BSSID matches and do not identify a unique device. Hidden SSIDs
+are isolated by BSSID rather than merged into one anonymous network.
 
 For the live dashboard, `GET /api/live` returns an immediate snapshot of the
 connection state, latest network observations, most recent scan time, accepted
@@ -94,10 +129,10 @@ terminal scan count since the current serial connection, and any current error.
 It never waits for a new scan and does not create data files.
 
 `WS /api/live` sends the same current snapshot immediately, then broadcasts
-`connection_state` and `scan_update` events. Each browser has a bounded event
-queue, so a slow or disconnected browser cannot block serial ingestion or other
-connected clients; it receives the newest available snapshot after it catches
-up.
+`connection_state`, `scan_update`, and `recording_status` events. Each browser
+has a bounded event queue, so a slow or disconnected browser cannot block serial
+ingestion or other connected clients; it receives the newest available snapshot
+after it catches up.
 
 The dashboard connection component consumes `WS /api/live` and displays the
 ESP32 USB serial/device state, selected port, and last message/scan times. It
@@ -108,12 +143,16 @@ SSID, BSSID, RSSI, channel, encryption, and last-observed time. It keeps
 different BSSIDs separate even when they advertise the same SSID, labels empty
 SSIDs as hidden networks, and can sort the latest scan by RSSI or SSID.
 
-Live monitoring and recording are separate. Recording is currently inactive and
-not implemented: receiving or viewing live scans does not create the configured
-data directory, a master dataset, or session files.
+Live monitoring and recording are separate. Receiving or viewing live scans does
+not create the configured data directory, master dataset, or session files until
+the user explicitly starts a recording session.
 
 ## Live-monitoring end-to-end checklist
 
 For the physical Windows/ESP32 validation procedure, including connection-loss,
 browser WebSocket, scan-table, error-state, and no-persistence checks, see
 [docs/live-monitoring-checklist.md](docs/live-monitoring-checklist.md).
+
+For the recording vertical-slice validation procedure, including master/session
+consistency and disconnect/reconnect behavior, see
+[docs/recording-checklist.md](docs/recording-checklist.md).
