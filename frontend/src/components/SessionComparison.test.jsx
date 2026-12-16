@@ -71,4 +71,38 @@ describe("SessionComparison", () => {
 
     expect(await screen.findByText("At least two finalized sessions are needed for comparison.")).toBeInTheDocument();
   });
+
+  it("shows SSID groupings without presenting them as device identity", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response({ sessions: [session(FIRST_ID, "Baseline"), session(SECOND_ID, "Follow-up")], issues: [] }))
+      .mockResolvedValueOnce(response({
+        session_ids: [FIRST_ID, SECOND_ID],
+        evidence_note: "SSID matches are weaker evidence than BSSID matches and do not identify a unique device.",
+        ssids: [{
+          ssid: "Office Wi-Fi",
+          is_hidden: false,
+          scan_count: 3,
+          session_count: 2,
+          distinct_bssid_count: 2,
+          bssids: ["AA:BB:CC:DD:EE:FF", "11:22:33:44:55:66"],
+          has_multiple_bssids: true,
+          session_frequencies: [{ session_id: FIRST_ID, label: "Baseline", scan_count: 2 }, { session_id: SECOND_ID, label: "Follow-up", scan_count: 1 }],
+        }],
+      }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<SessionComparison />);
+
+    fireEvent.click(await screen.findByLabelText(/Baseline/));
+    fireEvent.click(screen.getByLabelText(/Follow-up/));
+    fireEvent.click(screen.getByRole("button", { name: "Compare SSIDs" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenLastCalledWith(
+      `/api/analysis/ssids?session_id=${FIRST_ID}&session_id=${SECOND_ID}`,
+      { headers: { Accept: "application/json" } },
+    ));
+    expect(await screen.findByText("Office Wi-Fi")).toBeInTheDocument();
+    expect(screen.getByText(/do not identify a unique device/)).toBeInTheDocument();
+    expect(screen.getByText("2")).toBeInTheDocument();
+    expect(screen.getByText("11:22:33:44:55:66")).toBeInTheDocument();
+  });
 });

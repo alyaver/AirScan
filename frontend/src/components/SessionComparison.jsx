@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 
-import { getRepeatedBssids, getSessions } from "../api/client.js";
+import { getRepeatedBssids, getRepeatedSsids, getSessions } from "../api/client.js";
 
 function formatTimestamp(value) {
   const timestamp = new Date(value);
@@ -11,10 +11,15 @@ function formatSignal(value) {
   return `${value.toFixed(1)} dBm`;
 }
 
+function ssidName(ssid, isHidden) {
+  return isHidden ? "Hidden network" : ssid;
+}
+
 export function SessionComparison() {
   const [sessions, setSessions] = useState([]);
   const [selectedIds, setSelectedIds] = useState([]);
   const [analysis, setAnalysis] = useState(null);
+  const [analysisKind, setAnalysisKind] = useState(null);
   const [error, setError] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
@@ -38,6 +43,7 @@ export function SessionComparison() {
 
   function toggleSelection(sessionId) {
     setAnalysis(null);
+    setAnalysisKind(null);
     setSelectedIds((current) => (
       current.includes(sessionId)
         ? current.filter((id) => id !== sessionId)
@@ -45,11 +51,15 @@ export function SessionComparison() {
     ));
   }
 
-  async function analyze() {
+  async function analyze(kind) {
     setError(null);
     setIsAnalyzing(true);
     try {
-      setAnalysis(await getRepeatedBssids(selectedIds));
+      const nextAnalysis = kind === "ssid"
+        ? await getRepeatedSsids(selectedIds)
+        : await getRepeatedBssids(selectedIds);
+      setAnalysis(nextAnalysis);
+      setAnalysisKind(kind);
     } catch (requestError) {
       setError(requestError.message);
     } finally {
@@ -58,14 +68,9 @@ export function SessionComparison() {
   }
 
   const selectedCount = selectedIds.length;
-  const allSessionBssids = useMemo(
-    () => analysis?.bssids.filter((metric) => metric.session_count === selectedCount) ?? [],
-    [analysis, selectedCount],
-  );
-  const partialSessionBssids = useMemo(
-    () => analysis?.bssids.filter((metric) => metric.session_count < selectedCount) ?? [],
-    [analysis, selectedCount],
-  );
+  const metrics = analysisKind === "ssid" ? analysis?.ssids ?? [] : analysis?.bssids ?? [];
+  const allSessionCount = metrics.filter((metric) => metric.session_count === selectedCount).length;
+  const partialSessionCount = metrics.filter((metric) => metric.session_count < selectedCount).length;
 
   return (
     <section className="panel comparison-panel" aria-labelledby="comparison-heading">
@@ -98,42 +103,68 @@ export function SessionComparison() {
             ))}
           </div>
           <div className="comparison-actions">
-            <button className="button button-primary" type="button" onClick={analyze} disabled={selectedCount < 2 || isAnalyzing}>
+            <button className="button button-primary" type="button" onClick={() => analyze("bssid")} disabled={selectedCount < 2 || isAnalyzing}>
               {isAnalyzing ? "Comparing…" : "Compare BSSIDs"}
             </button>
+            <button className="button button-quiet" type="button" onClick={() => analyze("ssid")} disabled={selectedCount < 2 || isAnalyzing}>Compare SSIDs</button>
             {selectedCount < 2 ? <span className="muted">Select {2 - selectedCount} more session{selectedCount === 1 ? "" : "s"}.</span> : null}
           </div>
         </>
       ) : null}
 
-      {analysis && analysis.bssids.length === 0 ? (
-        <p className="empty-state">No BSSID was observed repeatedly across the selected recordings.</p>
+      {analysis && metrics.length === 0 ? (
+        <p className="empty-state">No {analysisKind === "ssid" ? "SSID" : "BSSID"} was observed repeatedly across the selected recordings.</p>
       ) : null}
-      {analysis && analysis.bssids.length > 0 ? (
+      {analysis && metrics.length > 0 ? (
         <div className="comparison-results">
           <div className="comparison-summary">
-            <div><span>Repeated BSSIDs</span><strong>{analysis.bssids.length}</strong></div>
-            <div><span>In every selection</span><strong>{allSessionBssids.length}</strong></div>
-            <div><span>In some selections</span><strong>{partialSessionBssids.length}</strong></div>
+            <div><span>Repeated {analysisKind === "ssid" ? "SSIDs" : "BSSIDs"}</span><strong>{metrics.length}</strong></div>
+            <div><span>In every selection</span><strong>{allSessionCount}</strong></div>
+            <div><span>In some selections</span><strong>{partialSessionCount}</strong></div>
           </div>
-          <p className="comparison-note">Only BSSIDs seen in more than one completed scan are returned. A BSSID omitted here may still have appeared once in a selected recording.</p>
-          <div className="table-wrap">
-            <table>
-              <thead><tr><th scope="col">BSSID</th><th scope="col">Coverage</th><th scope="col">Scans</th><th scope="col">Channels</th><th scope="col">Signal</th><th scope="col">Session evidence</th></tr></thead>
-              <tbody>
-                {analysis.bssids.map((metric) => (
-                  <tr key={metric.bssid}>
-                    <td>{metric.bssid}</td>
-                    <td><span className={`coverage-badge ${metric.session_count === selectedCount ? "coverage-all" : "coverage-partial"}`}>{metric.session_count} / {selectedCount} sessions</span></td>
-                    <td>{metric.scan_count}</td>
-                    <td>{metric.channels.join(", ")}</td>
-                    <td>{metric.rssi_min_dbm} to {metric.rssi_max_dbm} dBm<br /><small>mean {formatSignal(metric.rssi_mean_dbm)}</small></td>
-                    <td>{metric.session_frequencies.map((frequency) => <span className="session-evidence" key={frequency.session_id}>{frequency.label}: {frequency.scan_count} scans</span>)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          {analysisKind === "ssid" ? (
+            <>
+              <p className="comparison-note">{analysis.evidence_note} Hidden SSIDs are kept separate by BSSID. A name omitted here may still have appeared once in a selected recording.</p>
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th scope="col">SSID</th><th scope="col">Coverage</th><th scope="col">Scans</th><th scope="col">Distinct BSSIDs</th><th scope="col">BSSID evidence</th><th scope="col">Session evidence</th></tr></thead>
+                  <tbody>
+                    {metrics.map((metric) => (
+                      <tr key={`${metric.ssid}-${metric.bssids.join("-")}`}>
+                        <td>{ssidName(metric.ssid, metric.is_hidden)}{metric.is_hidden ? <small className="hidden-network-note">BSSID-isolated</small> : null}</td>
+                        <td><span className={`coverage-badge ${metric.session_count === selectedCount ? "coverage-all" : "coverage-partial"}`}>{metric.session_count} / {selectedCount} sessions</span></td>
+                        <td>{metric.scan_count}</td>
+                        <td>{metric.distinct_bssid_count}</td>
+                        <td>{metric.bssids.map((bssid) => <span className="session-evidence" key={bssid}>{bssid}</span>)}</td>
+                        <td>{metric.session_frequencies.map((frequency) => <span className="session-evidence" key={frequency.session_id}>{frequency.label}: {frequency.scan_count} scans</span>)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="comparison-note">Only BSSIDs seen in more than one completed scan are returned. A BSSID omitted here may still have appeared once in a selected recording.</p>
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th scope="col">BSSID</th><th scope="col">Coverage</th><th scope="col">Scans</th><th scope="col">Channels</th><th scope="col">Signal</th><th scope="col">Session evidence</th></tr></thead>
+                  <tbody>
+                    {metrics.map((metric) => (
+                      <tr key={metric.bssid}>
+                        <td>{metric.bssid}</td>
+                        <td><span className={`coverage-badge ${metric.session_count === selectedCount ? "coverage-all" : "coverage-partial"}`}>{metric.session_count} / {selectedCount} sessions</span></td>
+                        <td>{metric.scan_count}</td>
+                        <td>{metric.channels.join(", ")}</td>
+                        <td>{metric.rssi_min_dbm} to {metric.rssi_max_dbm} dBm<br /><small>mean {formatSignal(metric.rssi_mean_dbm)}</small></td>
+                        <td>{metric.session_frequencies.map((frequency) => <span className="session-evidence" key={frequency.session_id}>{frequency.label}: {frequency.scan_count} scans</span>)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
         </div>
       ) : null}
       {error ? <p className="alert" role="alert">{error}</p> : null}
