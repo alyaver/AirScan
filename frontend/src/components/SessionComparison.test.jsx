@@ -105,4 +105,40 @@ describe("SessionComparison", () => {
     expect(screen.getByText("2")).toBeInTheDocument();
     expect(screen.getByText("11:22:33:44:55:66")).toBeInTheDocument();
   });
+
+  it("shows reproducible RSSI summaries with the environmental evidence warning", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response({ sessions: [session(FIRST_ID, "Baseline"), session(SECOND_ID, "Follow-up")], issues: [] }))
+      .mockResolvedValueOnce(response({
+        session_ids: [FIRST_ID, SECOND_ID],
+        evidence_note: "RSSI is affected by the environment, antenna orientation, obstruction, and multipath; it does not directly establish distance or ownership.",
+        bssids: [{
+          bssid: "AA:BB:CC:DD:EE:FF",
+          observation_count: 3,
+          session_count: 2,
+          rssi_min_dbm: -70,
+          rssi_max_dbm: -40,
+          rssi_mean_dbm: -53.333333,
+          rssi_median_dbm: -50,
+          rssi_spread_dbm: 30,
+          session_summaries: [{ session_id: FIRST_ID, label: "Baseline", observation_count: 2, rssi_median_dbm: -60 }],
+          observations: [],
+        }],
+      }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<SessionComparison />);
+
+    fireEvent.click(await screen.findByLabelText(/Baseline/));
+    fireEvent.click(screen.getByLabelText(/Follow-up/));
+    fireEvent.click(screen.getByRole("button", { name: "Analyze RSSI" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenLastCalledWith(
+      `/api/analysis/rssi?session_id=${FIRST_ID}&session_id=${SECOND_ID}`,
+      { headers: { Accept: "application/json" } },
+    ));
+    expect(await screen.findByText(/does not directly establish distance or ownership/)).toBeInTheDocument();
+    expect(screen.getByText("median -50.0 dBm")).toBeInTheDocument();
+    expect(screen.getByText("30 dBm")).toBeInTheDocument();
+    expect(screen.getByText("Baseline: 2 readings, median -60.0 dBm")).toBeInTheDocument();
+  });
 });

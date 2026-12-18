@@ -649,6 +649,13 @@ td:first-child {
   font-size: 12px;
 }
 
+.rssi-evidence-note {
+  padding: 10px 12px;
+  color: #75501f;
+  background: #fbf6e9;
+  border-left: 3px solid #c18a38;
+}
+
 .coverage-badge {
   display: inline-block;
   padding: 3px 6px;

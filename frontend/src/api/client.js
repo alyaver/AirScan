@@ -6,6 +6,7 @@ const RECOVERY_SESSIONS_ENDPOINT = "/api/recovery/sessions";
 const SESSIONS_ENDPOINT = "/api/sessions";
 const BSSID_ANALYSIS_ENDPOINT = "/api/analysis/bssids";
 const SSID_ANALYSIS_ENDPOINT = "/api/analysis/ssids";
+const RSSI_ANALYSIS_ENDPOINT = "/api/analysis/rssi";
 
 export async function getBackendHealth(fetchImpl = fetch) {
   const response = await fetchImpl(HEALTH_ENDPOINT, {
@@ -117,6 +118,15 @@ export async function getRepeatedSsids(sessionIds, fetchImpl = fetch) {
   const query = new URLSearchParams();
   sessionIds.forEach((sessionId) => query.append("session_id", sessionId));
   const response = await fetchImpl(`${SSID_ANALYSIS_ENDPOINT}?${query.toString()}`, {
+    headers: { Accept: "application/json" },
+  });
+  return readRecordingResponse(response);
+}
+
+export async function getRssiAnalysis(sessionIds, fetchImpl = fetch) {
+  const query = new URLSearchParams();
+  sessionIds.forEach((sessionId) => query.append("session_id", sessionId));
+  const response = await fetchImpl(`${RSSI_ANALYSIS_ENDPOINT}?${query.toString()}`, {
     headers: { Accept: "application/json" },
   });
   return readRecordingResponse(response);

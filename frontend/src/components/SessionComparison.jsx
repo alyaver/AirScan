@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { getRepeatedBssids, getRepeatedSsids, getSessions } from "../api/client.js";
+import { getRepeatedBssids, getRepeatedSsids, getRssiAnalysis, getSessions } from "../api/client.js";
 
 function formatTimestamp(value) {
   const timestamp = new Date(value);
@@ -57,7 +57,9 @@ export function SessionComparison() {
     try {
       const nextAnalysis = kind === "ssid"
         ? await getRepeatedSsids(selectedIds)
-        : await getRepeatedBssids(selectedIds);
+        : kind === "rssi"
+          ? await getRssiAnalysis(selectedIds)
+          : await getRepeatedBssids(selectedIds);
       setAnalysis(nextAnalysis);
       setAnalysisKind(kind);
     } catch (requestError) {
@@ -107,22 +109,45 @@ export function SessionComparison() {
               {isAnalyzing ? "Comparing…" : "Compare BSSIDs"}
             </button>
             <button className="button button-quiet" type="button" onClick={() => analyze("ssid")} disabled={selectedCount < 2 || isAnalyzing}>Compare SSIDs</button>
+            <button className="button button-quiet" type="button" onClick={() => analyze("rssi")} disabled={selectedCount < 1 || isAnalyzing}>Analyze RSSI</button>
             {selectedCount < 2 ? <span className="muted">Select {2 - selectedCount} more session{selectedCount === 1 ? "" : "s"}.</span> : null}
           </div>
         </>
       ) : null}
 
       {analysis && metrics.length === 0 ? (
-        <p className="empty-state">No {analysisKind === "ssid" ? "SSID" : "BSSID"} was observed repeatedly across the selected recordings.</p>
+        <p className="empty-state">{analysisKind === "rssi" ? "No BSSID observations were found in the selected recordings." : `No ${analysisKind === "ssid" ? "SSID" : "BSSID"} was observed repeatedly across the selected recordings.`}</p>
       ) : null}
       {analysis && metrics.length > 0 ? (
         <div className="comparison-results">
           <div className="comparison-summary">
-            <div><span>Repeated {analysisKind === "ssid" ? "SSIDs" : "BSSIDs"}</span><strong>{metrics.length}</strong></div>
+            <div><span>{analysisKind === "rssi" ? "Observed BSSIDs" : `Repeated ${analysisKind === "ssid" ? "SSIDs" : "BSSIDs"}`}</span><strong>{metrics.length}</strong></div>
             <div><span>In every selection</span><strong>{allSessionCount}</strong></div>
             <div><span>In some selections</span><strong>{partialSessionCount}</strong></div>
           </div>
-          {analysisKind === "ssid" ? (
+          {analysisKind === "rssi" ? (
+            <>
+              <p className="comparison-note rssi-evidence-note">{analysis.evidence_note}</p>
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th scope="col">BSSID</th><th scope="col">Coverage</th><th scope="col">Readings</th><th scope="col">Range</th><th scope="col">Mean / median</th><th scope="col">Spread</th><th scope="col">Session summaries</th></tr></thead>
+                  <tbody>
+                    {metrics.map((metric) => (
+                      <tr key={metric.bssid}>
+                        <td>{metric.bssid}</td>
+                        <td><span className={`coverage-badge ${metric.session_count === selectedCount ? "coverage-all" : "coverage-partial"}`}>{metric.session_count} / {selectedCount} sessions</span></td>
+                        <td>{metric.observation_count}</td>
+                        <td>{metric.rssi_min_dbm} to {metric.rssi_max_dbm} dBm</td>
+                        <td>{formatSignal(metric.rssi_mean_dbm)}<br /><small>median {formatSignal(metric.rssi_median_dbm)}</small></td>
+                        <td>{metric.rssi_spread_dbm} dBm</td>
+                        <td>{metric.session_summaries.map((summary) => <span className="session-evidence" key={summary.session_id}>{summary.label}: {summary.observation_count} readings, median {formatSignal(summary.rssi_median_dbm)}</span>)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          ) : analysisKind === "ssid" ? (
             <>
               <p className="comparison-note">{analysis.evidence_note} Hidden SSIDs are kept separate by BSSID. A name omitted here may still have appeared once in a selected recording.</p>
               <div className="table-wrap">
