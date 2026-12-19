@@ -141,4 +141,38 @@ describe("SessionComparison", () => {
     expect(screen.getByText("30 dBm")).toBeInTheDocument();
     expect(screen.getByText("Baseline: 2 readings, median -60.0 dBm")).toBeInTheDocument();
   });
+
+  it("compares label-specific frequencies and flags low-sample evidence", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response({ sessions: [session(FIRST_ID, "Baseline"), session(SECOND_ID, "Police Observed")], issues: [] }))
+      .mockResolvedValueOnce(response({
+        session_ids: [FIRST_ID, SECOND_ID],
+        low_sample_session_count: 2,
+        evidence_note: "These are observation frequencies within the selected recordings, not evidence that a network is owned by any group. Label samples with fewer than two sessions are flagged as low sample.",
+        bssids: [{
+          bssid: "AA:BB:CC:DD:EE:FF",
+          police_observed_minus_baseline_scan_rate: 0.5,
+          police_observed_minus_baseline_session_rate: 0,
+          label_frequencies: [
+            { label: "Baseline", selected_session_count: 1, selected_scan_count: 2, containing_session_count: 1, containing_session_ids: [FIRST_ID], scan_presence_count: 1, scan_presence_rate: 0.5, session_presence_rate: 1, is_low_sample: true },
+            { label: "Police Observed", selected_session_count: 1, selected_scan_count: 2, containing_session_count: 1, containing_session_ids: [SECOND_ID], scan_presence_count: 2, scan_presence_rate: 1, session_presence_rate: 1, is_low_sample: true },
+          ],
+        }],
+      }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<SessionComparison />);
+
+    fireEvent.click(await screen.findByLabelText(/Baseline/));
+    fireEvent.click(screen.getByLabelText(/Police Observed/));
+    fireEvent.click(screen.getByRole("button", { name: "Compare frequencies" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenLastCalledWith(
+      `/api/analysis/frequency?session_id=${FIRST_ID}&session_id=${SECOND_ID}`,
+      { headers: { Accept: "application/json" } },
+    ));
+    expect(await screen.findByText(/not evidence that a network is owned/)).toBeInTheDocument();
+    expect(screen.getAllByText("Low sample")).toHaveLength(2);
+    expect(screen.getByText("+50.0 pts")).toBeInTheDocument();
+    expect(screen.getByText(`Baseline: ${FIRST_ID}`)).toBeInTheDocument();
+  });
 });

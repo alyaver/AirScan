@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { getRepeatedBssids, getRepeatedSsids, getRssiAnalysis, getSessions } from "../api/client.js";
+import { getFrequencyAnalysis, getRepeatedBssids, getRepeatedSsids, getRssiAnalysis, getSessions } from "../api/client.js";
 
 function formatTimestamp(value) {
   const timestamp = new Date(value);
@@ -13,6 +13,14 @@ function formatSignal(value) {
 
 function ssidName(ssid, isHidden) {
   return isHidden ? "Hidden network" : ssid;
+}
+
+function formatRate(rate) {
+  return `${(rate * 100).toFixed(1)}%`;
+}
+
+function formatRateDifference(rate) {
+  return `${rate >= 0 ? "+" : ""}${(rate * 100).toFixed(1)} pts`;
 }
 
 export function SessionComparison() {
@@ -59,6 +67,8 @@ export function SessionComparison() {
         ? await getRepeatedSsids(selectedIds)
         : kind === "rssi"
           ? await getRssiAnalysis(selectedIds)
+          : kind === "frequency"
+            ? await getFrequencyAnalysis(selectedIds)
           : await getRepeatedBssids(selectedIds);
       setAnalysis(nextAnalysis);
       setAnalysisKind(kind);
@@ -73,6 +83,12 @@ export function SessionComparison() {
   const metrics = analysisKind === "ssid" ? analysis?.ssids ?? [] : analysis?.bssids ?? [];
   const allSessionCount = metrics.filter((metric) => metric.session_count === selectedCount).length;
   const partialSessionCount = metrics.filter((metric) => metric.session_count < selectedCount).length;
+  const frequencyComparisonCount = analysisKind === "frequency"
+    ? metrics.filter((metric) => metric.police_observed_minus_baseline_scan_rate !== null).length
+    : 0;
+  const lowSampleLabelCount = analysisKind === "frequency"
+    ? new Set(metrics.flatMap((metric) => metric.label_frequencies.filter((frequency) => frequency.is_low_sample).map((frequency) => frequency.label))).size
+    : 0;
 
   return (
     <section className="panel comparison-panel" aria-labelledby="comparison-heading">
@@ -110,22 +126,47 @@ export function SessionComparison() {
             </button>
             <button className="button button-quiet" type="button" onClick={() => analyze("ssid")} disabled={selectedCount < 2 || isAnalyzing}>Compare SSIDs</button>
             <button className="button button-quiet" type="button" onClick={() => analyze("rssi")} disabled={selectedCount < 1 || isAnalyzing}>Analyze RSSI</button>
+            <button className="button button-quiet" type="button" onClick={() => analyze("frequency")} disabled={selectedCount < 2 || isAnalyzing}>Compare frequencies</button>
             {selectedCount < 2 ? <span className="muted">Select {2 - selectedCount} more session{selectedCount === 1 ? "" : "s"}.</span> : null}
           </div>
         </>
       ) : null}
 
       {analysis && metrics.length === 0 ? (
-        <p className="empty-state">{analysisKind === "rssi" ? "No BSSID observations were found in the selected recordings." : `No ${analysisKind === "ssid" ? "SSID" : "BSSID"} was observed repeatedly across the selected recordings.`}</p>
+        <p className="empty-state">{analysisKind === "rssi" || analysisKind === "frequency" ? "No BSSID observations were found in the selected recordings." : `No ${analysisKind === "ssid" ? "SSID" : "BSSID"} was observed repeatedly across the selected recordings.`}</p>
       ) : null}
       {analysis && metrics.length > 0 ? (
         <div className="comparison-results">
           <div className="comparison-summary">
-            <div><span>{analysisKind === "rssi" ? "Observed BSSIDs" : `Repeated ${analysisKind === "ssid" ? "SSIDs" : "BSSIDs"}`}</span><strong>{metrics.length}</strong></div>
-            <div><span>In every selection</span><strong>{allSessionCount}</strong></div>
-            <div><span>In some selections</span><strong>{partialSessionCount}</strong></div>
+            <div><span>{analysisKind === "rssi" || analysisKind === "frequency" ? "Observed BSSIDs" : `Repeated ${analysisKind === "ssid" ? "SSIDs" : "BSSIDs"}`}</span><strong>{metrics.length}</strong></div>
+            <div><span>{analysisKind === "frequency" ? "Baseline / Police comparisons" : "In every selection"}</span><strong>{analysisKind === "frequency" ? frequencyComparisonCount : allSessionCount}</strong></div>
+            <div><span>{analysisKind === "frequency" ? "Low-sample labels" : "In some selections"}</span><strong>{analysisKind === "frequency" ? lowSampleLabelCount : partialSessionCount}</strong></div>
           </div>
-          {analysisKind === "rssi" ? (
+          {analysisKind === "frequency" ? (
+            <>
+              <p className="comparison-note frequency-evidence-note">{analysis.evidence_note}</p>
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th scope="col">BSSID</th><th scope="col">Baseline</th><th scope="col">Police Observed</th><th scope="col">Police − Baseline</th><th scope="col">Source sessions</th></tr></thead>
+                  <tbody>
+                    {metrics.map((metric) => {
+                      const baseline = metric.label_frequencies.find((frequency) => frequency.label === "Baseline");
+                      const policeObserved = metric.label_frequencies.find((frequency) => frequency.label === "Police Observed");
+                      return (
+                        <tr key={metric.bssid}>
+                          <td>{metric.bssid}</td>
+                          <td>{baseline ? <LabelFrequencyEvidence frequency={baseline} /> : "Not selected"}</td>
+                          <td>{policeObserved ? <LabelFrequencyEvidence frequency={policeObserved} /> : "Not selected"}</td>
+                          <td>{metric.police_observed_minus_baseline_scan_rate === null ? "Both labels required" : <><strong>{formatRateDifference(metric.police_observed_minus_baseline_scan_rate)}</strong><br /><small>session {formatRateDifference(metric.police_observed_minus_baseline_session_rate)}</small></>}</td>
+                          <td>{metric.label_frequencies.map((frequency) => <span className="session-evidence" key={frequency.label}>{frequency.label}: {frequency.containing_session_ids.length ? frequency.containing_session_ids.join(", ") : "none"}</span>)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          ) : analysisKind === "rssi" ? (
             <>
               <p className="comparison-note rssi-evidence-note">{analysis.evidence_note}</p>
               <div className="table-wrap">
@@ -194,5 +235,15 @@ export function SessionComparison() {
       ) : null}
       {error ? <p className="alert" role="alert">{error}</p> : null}
     </section>
+  );
+}
+
+function LabelFrequencyEvidence({ frequency }) {
+  return (
+    <div className="label-frequency-evidence">
+      <strong>{formatRate(frequency.scan_presence_rate)} scans</strong>
+      <small>{frequency.scan_presence_count} / {frequency.selected_scan_count} scans · {formatRate(frequency.session_presence_rate)} sessions ({frequency.containing_session_count} / {frequency.selected_session_count})</small>
+      {frequency.is_low_sample ? <span className="low-sample-flag">Low sample</span> : null}
+    </div>
   );
 }

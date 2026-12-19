@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from app.config import Settings, get_settings
 from app.analysis.bssids import BssidMetric, BssidSessionFrequency, RepeatedBssidAnalyzer
+from app.analysis.frequency import FrequencyAnalyzer, FrequencyMetric, LabelFrequency
 from app.analysis.rssi import RssiAnalyzer, RssiMetric, RssiObservationEvidence, RssiSessionSummary
 from app.analysis.ssids import RepeatedSsidAnalyzer, SsidMetric, SsidSessionFrequency
 from app.live.events import LiveEventBroker
@@ -345,6 +346,38 @@ class RssiAnalysisResponse(BaseModel):
     evidence_note: str
 
 
+class LabelFrequencyResponse(BaseModel):
+    """Selected-label sample size and BSSID presence rate evidence."""
+
+    label: SessionLabel
+    selected_session_count: int
+    selected_scan_count: int
+    containing_session_count: int
+    containing_session_ids: list[str]
+    scan_presence_count: int
+    scan_presence_rate: float
+    session_presence_rate: float
+    is_low_sample: bool
+
+
+class FrequencyMetricResponse(BaseModel):
+    """One BSSID's label-specific scan/session presence-rate comparison."""
+
+    bssid: str
+    label_frequencies: list[LabelFrequencyResponse]
+    police_observed_minus_baseline_scan_rate: float | None
+    police_observed_minus_baseline_session_rate: float | None
+
+
+class FrequencyAnalysisResponse(BaseModel):
+    """BSSID presence-rate comparisons with samples and ownership limitations."""
+
+    session_ids: list[str]
+    bssids: list[FrequencyMetricResponse]
+    low_sample_session_count: int
+    evidence_note: str
+
+
 def _live_event_payload(
     event_type: str,
     connection_state: ConnectionStateTracker,
@@ -414,6 +447,7 @@ def create_app(
     application.state.repeated_bssid_analyzer = RepeatedBssidAnalyzer()
     application.state.repeated_ssid_analyzer = RepeatedSsidAnalyzer()
     application.state.rssi_analyzer = RssiAnalyzer()
+    application.state.frequency_analyzer = FrequencyAnalyzer()
 
     def publish_live_event(
         event_type: str,
@@ -648,6 +682,44 @@ def create_app(
             evidence_note=(
                 "RSSI is affected by the environment, antenna orientation, obstruction, and multipath; "
                 "it does not directly establish distance or ownership."
+            ),
+        )
+
+    @application.get(
+        "/api/analysis/frequency",
+        response_model=FrequencyAnalysisResponse,
+        tags=["analysis"],
+    )
+    def frequency_analysis(
+        session_id: list[SessionId] = Query(min_length=1),
+    ) -> FrequencyAnalysisResponse:
+        """Compare BSSID observation frequency by selected session label, not ownership."""
+
+        if len(set(session_id)) != len(session_id):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Each analysis session ID must be requested at most once.",
+            )
+        loader: SessionLoader = application.state.session_loader
+        try:
+            loaded_sessions = tuple(loader.load(identifier) for identifier in session_id)
+        except SessionLoadNotFoundError as error:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error)) from error
+        except (SessionLoadTemporaryError, SessionLoadAmbiguityError) as error:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
+        except SessionLoadTooLargeError as error:
+            raise HTTPException(status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail=str(error)) from error
+        except SessionLoadValidationError as error:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from error
+
+        analyzer: FrequencyAnalyzer = application.state.frequency_analyzer
+        return FrequencyAnalysisResponse(
+            session_ids=session_id,
+            bssids=[_frequency_metric_response(metric) for metric in analyzer.analyze(loaded_sessions)],
+            low_sample_session_count=2,
+            evidence_note=(
+                "These are observation frequencies within the selected recordings, not evidence that a network is owned "
+                "by any group. Label samples with fewer than two sessions are flagged as low sample."
             ),
         )
 
@@ -1009,6 +1081,25 @@ def _rssi_observation_evidence_response(observation: RssiObservationEvidence) ->
     """Convert one scan-level RSSI reading for traceable frontend inspection."""
 
     return RssiObservationEvidenceResponse(**observation.__dict__)
+
+
+def _frequency_metric_response(metric: FrequencyMetric) -> FrequencyMetricResponse:
+    """Convert label-aware BSSID rates and source-session evidence for the API."""
+
+    return FrequencyMetricResponse(
+        bssid=metric.bssid,
+        label_frequencies=[_label_frequency_response(frequency) for frequency in metric.label_frequencies],
+        police_observed_minus_baseline_scan_rate=metric.police_observed_minus_baseline_scan_rate,
+        police_observed_minus_baseline_session_rate=metric.police_observed_minus_baseline_session_rate,
+    )
+
+
+def _label_frequency_response(frequency: LabelFrequency) -> LabelFrequencyResponse:
+    """Convert one selected-label presence-rate sample without exposing file paths."""
+
+    payload = dict(frequency.__dict__)
+    payload["containing_session_ids"] = list(frequency.containing_session_ids)
+    return LabelFrequencyResponse(**payload)
 
 
 def _recovery_report_response(report: RecoveryReport) -> RecoveryReportResponse:
