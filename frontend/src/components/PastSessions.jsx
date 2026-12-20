@@ -49,7 +49,28 @@ export function PastSessions() {
   }
 
   useEffect(() => {
-    loadIndex();
+    let isCurrent = true;
+
+    getSessions()
+      .then((nextIndex) => {
+        if (isCurrent) {
+          setIndex(nextIndex);
+        }
+      })
+      .catch((requestError) => {
+        if (isCurrent) {
+          setError(requestError.message);
+        }
+      })
+      .finally(() => {
+        if (isCurrent) {
+          setIsLoading(false);
+        }
+      });
+
+    return () => {
+      isCurrent = false;
+    };
   }, []);
 
   async function openSession(sessionId) {
