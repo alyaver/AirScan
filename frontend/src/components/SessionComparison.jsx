@@ -155,8 +155,20 @@ export function SessionComparison() {
                       return (
                         <tr key={metric.bssid}>
                           <td>{metric.bssid}</td>
-                          <td>{baseline ? <LabelFrequencyEvidence frequency={baseline} /> : "Not selected"}</td>
-                          <td>{policeObserved ? <LabelFrequencyEvidence frequency={policeObserved} /> : "Not selected"}</td>
+                          <td>{baseline ? (
+                            <div className="label-frequency-evidence">
+                              <strong>{formatRate(baseline.scan_presence_rate)} scans</strong>
+                              <small>{baseline.scan_presence_count} / {baseline.selected_scan_count} scans · {formatRate(baseline.session_presence_rate)} sessions ({baseline.containing_session_count} / {baseline.selected_session_count})</small>
+                              {baseline.is_low_sample ? <span className="low-sample-flag">Low sample</span> : null}
+                            </div>
+                          ) : "Not selected"}</td>
+                          <td>{policeObserved ? (
+                            <div className="label-frequency-evidence">
+                              <strong>{formatRate(policeObserved.scan_presence_rate)} scans</strong>
+                              <small>{policeObserved.scan_presence_count} / {policeObserved.selected_scan_count} scans · {formatRate(policeObserved.session_presence_rate)} sessions ({policeObserved.containing_session_count} / {policeObserved.selected_session_count})</small>
+                              {policeObserved.is_low_sample ? <span className="low-sample-flag">Low sample</span> : null}
+                            </div>
+                          ) : "Not selected"}</td>
                           <td>{metric.police_observed_minus_baseline_scan_rate === null ? "Both labels required" : <><strong>{formatRateDifference(metric.police_observed_minus_baseline_scan_rate)}</strong><br /><small>session {formatRateDifference(metric.police_observed_minus_baseline_session_rate)}</small></>}</td>
                           <td>{metric.label_frequencies.map((frequency) => <span className="session-evidence" key={frequency.label}>{frequency.label}: {frequency.containing_session_ids.length ? frequency.containing_session_ids.join(", ") : "none"}</span>)}</td>
                         </tr>
@@ -235,15 +247,5 @@ export function SessionComparison() {
       ) : null}
       {error ? <p className="alert" role="alert">{error}</p> : null}
     </section>
-  );
-}
-
-function LabelFrequencyEvidence({ frequency }) {
-  return (
-    <div className="label-frequency-evidence">
-      <strong>{formatRate(frequency.scan_presence_rate)} scans</strong>
-      <small>{frequency.scan_presence_count} / {frequency.selected_scan_count} scans · {formatRate(frequency.session_presence_rate)} sessions ({frequency.containing_session_count} / {frequency.selected_session_count})</small>
-      {frequency.is_low_sample ? <span className="low-sample-flag">Low sample</span> : null}
-    </div>
   );
 }

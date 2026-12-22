@@ -3,6 +3,8 @@ import { useEffect, useMemo, useState } from "react";
 import { getSession, getSessions } from "../api/client.js";
 
 const INITIAL_INDEX = { sessions: [], issues: [] };
+const LABEL_OPTIONS = ["All labels", "Baseline", "Police Observed", "Unknown"];
+const STATUS_OPTIONS = ["All statuses", "completed", "interrupted", "recovered", "temporary"];
 
 function formatTimestamp(value) {
   if (!value) {
@@ -35,6 +37,10 @@ export function PastSessions() {
   const [error, setError] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isLoadingSession, setIsLoadingSession] = useState(false);
+  const [labelFilter, setLabelFilter] = useState("All labels");
+  const [statusFilter, setStatusFilter] = useState("All statuses");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
 
   async function loadIndex() {
     setError(null);
@@ -91,6 +97,23 @@ export function PastSessions() {
     () => selectedSession?.observations.find((observation) => observation.scan_id === selectedScanId) ?? null,
     [selectedScanId, selectedSession],
   );
+  const filteredSessions = useMemo(() => index.sessions.filter((session) => {
+    const sessionDate = session.started_at.slice(0, 10);
+    const displayStatus = session.is_temporary ? "temporary" : session.status;
+    return (labelFilter === "All labels" || session.label === labelFilter)
+      && (statusFilter === "All statuses" || displayStatus === statusFilter)
+      && (!fromDate || sessionDate >= fromDate)
+      && (!toDate || sessionDate <= toDate);
+  }), [fromDate, index.sessions, labelFilter, statusFilter, toDate]);
+
+  function clearFilters() {
+    setLabelFilter("All labels");
+    setStatusFilter("All statuses");
+    setFromDate("");
+    setToDate("");
+  }
+
+  const hasFilters = labelFilter !== "All labels" || statusFilter !== "All statuses" || fromDate || toDate;
 
   return (
     <section className="panel sessions-panel" aria-labelledby="sessions-heading">
@@ -100,7 +123,7 @@ export function PastSessions() {
           <h2 id="sessions-heading">Past sessions</h2>
         </div>
         <div className="sessions-heading-actions">
-          <span className="count-badge">{index.sessions.length} saved</span>
+          <span className="count-badge">{filteredSessions.length} of {index.sessions.length} shown</span>
           <button className="button button-quiet" type="button" onClick={loadIndex} disabled={isLoading}>
             {isLoading ? "Refreshing…" : "Refresh"}
           </button>
@@ -113,9 +136,35 @@ export function PastSessions() {
       ) : null}
 
       {index.sessions.length > 0 ? (
-        <div className="sessions-layout">
-          <div className="session-list" aria-label="Recorded sessions">
-            {index.sessions.map((session) => {
+        <>
+          <div className="session-filters" aria-label="Session history filters">
+            <label>
+              Label
+              <select value={labelFilter} onChange={(event) => setLabelFilter(event.target.value)}>
+                {LABEL_OPTIONS.map((label) => <option key={label} value={label}>{label}</option>)}
+              </select>
+            </label>
+            <label>
+              Status
+              <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+                {STATUS_OPTIONS.map((status) => <option key={status} value={status}>{status === "temporary" ? "Temporary artifact" : status}</option>)}
+              </select>
+            </label>
+            <label>
+              From date
+              <input type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} />
+            </label>
+            <label>
+              To date
+              <input type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} />
+            </label>
+            {hasFilters ? <button className="button button-quiet" type="button" onClick={clearFilters}>Clear filters</button> : null}
+          </div>
+          {filteredSessions.length === 0 ? <p className="empty-state">No sessions match the selected history filters.</p> : null}
+          {filteredSessions.length > 0 ? (
+            <div className="sessions-layout">
+              <div className="session-list" aria-label="Recorded sessions">
+                {filteredSessions.map((session) => {
               const isSelected = selectedSession?.metadata.session_id === session.session_id;
               return (
                 <article className={`session-list-item ${isSelected ? "session-list-item-selected" : ""}`} key={session.session_id}>
@@ -141,9 +190,9 @@ export function PastSessions() {
                 </article>
               );
             })}
-          </div>
+              </div>
 
-          <div className="session-detail" aria-live="polite">
+              <div className="session-detail" aria-live="polite">
             {isLoadingSession ? <p className="empty-state">Loading selected recording…</p> : null}
             {!isLoadingSession && !selectedSession ? (
               <p className="empty-state">Choose a completed session to inspect its scans and captured networks.</p>
@@ -222,8 +271,10 @@ export function PastSessions() {
                 )}
               </>
             ) : null}
-          </div>
-        </div>
+              </div>
+            </div>
+          ) : null}
+        </>
       ) : null}
 
       {index.issues.map((issue) => <p className="alert" key={issue.filename} role="alert">Could not validate {issue.filename}: {issue.detail}</p>)}

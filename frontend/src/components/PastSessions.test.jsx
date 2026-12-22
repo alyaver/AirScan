@@ -90,4 +90,52 @@ describe("PastSessions", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not validate invalid.json: Invalid JSON.");
   });
+
+  it("filters history by label, status, and inclusive start date", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({
+      sessions: [
+        {
+          session_id: SESSION_ID,
+          filename: `${SESSION_ID}.json`,
+          label: "Baseline",
+          started_at: "2026-12-11T03:45:35Z",
+          ended_at: "2026-12-11T03:46:05Z",
+          duration_seconds: 30,
+          scan_count: 1,
+          unique_bssid_count: 1,
+          status: "completed",
+          is_temporary: false,
+        },
+        {
+          session_id: "d4ea7b4187ed411eacbbf9e72c2a4d51",
+          filename: "interrupted.json",
+          label: "Police Observed",
+          started_at: "2026-12-12T03:45:35Z",
+          ended_at: "2026-12-12T03:46:05Z",
+          duration_seconds: 30,
+          scan_count: 2,
+          unique_bssid_count: 2,
+          status: "interrupted",
+          is_temporary: false,
+        },
+      ],
+      issues: [],
+    })));
+    render(<PastSessions />);
+
+    expect(await screen.findByRole("heading", { name: "Baseline" })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Label"), { target: { value: "Police Observed" } });
+    expect(screen.queryByRole("heading", { name: "Baseline" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Police Observed" })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Status"), { target: { value: "completed" } });
+    expect(screen.getByText("No sessions match the selected history filters.")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Status"), { target: { value: "interrupted" } });
+    fireEvent.change(screen.getByLabelText("From date"), { target: { value: "2026-12-13" } });
+    expect(screen.getByText("No sessions match the selected history filters.")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(screen.getByRole("heading", { name: "Baseline" })).toBeInTheDocument();
+    expect(screen.getAllByText("interrupted")).toHaveLength(2);
+  });
 });
