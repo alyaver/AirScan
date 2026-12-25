@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { getFrequencyAnalysis, getRepeatedBssids, getRepeatedSsids, getRssiAnalysis, getSessions } from "../api/client.js";
+import { useSessionInspection } from "../sessionInspection.js";
 
 function formatTimestamp(value) {
   const timestamp = new Date(value);
@@ -24,6 +25,7 @@ function formatRateDifference(rate) {
 }
 
 export function SessionComparison() {
+  const { requestSessionInspection: onInspectSession } = useSessionInspection();
   const [sessions, setSessions] = useState([]);
   const [selectedIds, setSelectedIds] = useState([]);
   const [analysis, setAnalysis] = useState(null);
@@ -170,7 +172,13 @@ export function SessionComparison() {
                             </div>
                           ) : "Not selected"}</td>
                           <td>{metric.police_observed_minus_baseline_scan_rate === null ? "Both labels required" : <><strong>{formatRateDifference(metric.police_observed_minus_baseline_scan_rate)}</strong><br /><small>session {formatRateDifference(metric.police_observed_minus_baseline_session_rate)}</small></>}</td>
-                          <td>{metric.label_frequencies.map((frequency) => <span className="session-evidence" key={frequency.label}>{frequency.label}: {frequency.containing_session_ids.length ? frequency.containing_session_ids.join(", ") : "none"}</span>)}</td>
+                          <td>{metric.label_frequencies.map((frequency) => (
+                            <span className="session-evidence" key={frequency.label}>
+                              {frequency.label}: {frequency.containing_session_ids.length
+                                ? frequency.containing_session_ids.map((sessionId) => <button className="source-session-button" key={sessionId} type="button" onClick={() => onInspectSession(sessionId)}>Inspect {frequency.label} session {sessionId}</button>)
+                                : "none"}
+                            </span>
+                          ))}</td>
                         </tr>
                       );
                     })}
@@ -193,7 +201,7 @@ export function SessionComparison() {
                         <td>{metric.rssi_min_dbm} to {metric.rssi_max_dbm} dBm</td>
                         <td>{formatSignal(metric.rssi_mean_dbm)}<br /><small>median {formatSignal(metric.rssi_median_dbm)}</small></td>
                         <td>{metric.rssi_spread_dbm} dBm</td>
-                        <td>{metric.session_summaries.map((summary) => <span className="session-evidence" key={summary.session_id}>{summary.label}: {summary.observation_count} readings, median {formatSignal(summary.rssi_median_dbm)}</span>)}</td>
+                        <td>{metric.session_summaries.map((summary) => <span className="session-evidence" key={summary.session_id}>{summary.label}: {summary.observation_count} readings, median {formatSignal(summary.rssi_median_dbm)} <button className="source-session-button" type="button" onClick={() => onInspectSession(summary.session_id)}>Inspect {summary.label} session {summary.session_id}</button></span>)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -214,7 +222,7 @@ export function SessionComparison() {
                         <td>{metric.scan_count}</td>
                         <td>{metric.distinct_bssid_count}</td>
                         <td>{metric.bssids.map((bssid) => <span className="session-evidence" key={bssid}>{bssid}</span>)}</td>
-                        <td>{metric.session_frequencies.map((frequency) => <span className="session-evidence" key={frequency.session_id}>{frequency.label}: {frequency.scan_count} scans</span>)}</td>
+                        <td>{metric.session_frequencies.map((frequency) => <span className="session-evidence" key={frequency.session_id}>{frequency.label}: {frequency.scan_count} scans <button className="source-session-button" type="button" onClick={() => onInspectSession(frequency.session_id)}>Inspect {frequency.label} session {frequency.session_id}</button></span>)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -235,7 +243,7 @@ export function SessionComparison() {
                         <td>{metric.scan_count}</td>
                         <td>{metric.channels.join(", ")}</td>
                         <td>{metric.rssi_min_dbm} to {metric.rssi_max_dbm} dBm<br /><small>mean {formatSignal(metric.rssi_mean_dbm)}</small></td>
-                        <td>{metric.session_frequencies.map((frequency) => <span className="session-evidence" key={frequency.session_id}>{frequency.label}: {frequency.scan_count} scans</span>)}</td>
+                        <td>{metric.session_frequencies.map((frequency) => <span className="session-evidence" key={frequency.session_id}>{frequency.label}: {frequency.scan_count} scans <button className="source-session-button" type="button" onClick={() => onInspectSession(frequency.session_id)}>Inspect {frequency.label} session {frequency.session_id}</button></span>)}</td>
                       </tr>
                     ))}
                   </tbody>

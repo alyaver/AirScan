@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SessionComparison } from "./SessionComparison.jsx";
+import { SessionInspectionContext } from "../sessionInspection.js";
 
 const FIRST_ID = "7f2a9c2183ce4fa79ebd7dbdc5f8e9a1";
 const SECOND_ID = "d4ea7b4187ed411eacbbf9e72c2a4d51";
@@ -173,6 +174,37 @@ describe("SessionComparison", () => {
     expect(await screen.findByText(/not evidence that a network is owned/)).toBeInTheDocument();
     expect(screen.getAllByText("Low sample")).toHaveLength(2);
     expect(screen.getByText("+50.0 pts")).toBeInTheDocument();
-    expect(screen.getByText(`Baseline: ${FIRST_ID}`)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: `Inspect Baseline session ${FIRST_ID}` })).toBeInTheDocument();
+  });
+
+  it("offers source-session inspection controls for contributing evidence", async () => {
+    const onInspectSession = vi.fn();
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response({ sessions: [session(FIRST_ID, "Baseline"), session(SECOND_ID, "Follow-up")], issues: [] }))
+      .mockResolvedValueOnce(response({
+        session_ids: [FIRST_ID, SECOND_ID],
+        bssids: [{
+          bssid: "AA:BB:CC:DD:EE:FF",
+          scan_count: 2,
+          session_count: 2,
+          first_observed_at: "2026-12-11T03:45:35Z",
+          last_observed_at: "2026-12-11T03:46:05Z",
+          labels: ["Baseline", "Follow-up"],
+          channels: [6],
+          rssi_min_dbm: -60,
+          rssi_max_dbm: -40,
+          rssi_mean_dbm: -50,
+          session_frequencies: [{ session_id: FIRST_ID, label: "Baseline", scan_count: 1 }, { session_id: SECOND_ID, label: "Follow-up", scan_count: 1 }],
+        }],
+      }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<SessionInspectionContext.Provider value={{ requestedSessionId: null, requestSessionInspection: onInspectSession }}><SessionComparison /></SessionInspectionContext.Provider>);
+
+    fireEvent.click(await screen.findByLabelText(/Baseline/));
+    fireEvent.click(screen.getByLabelText(/Follow-up/));
+    fireEvent.click(screen.getByRole("button", { name: "Compare BSSIDs" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: `Inspect Baseline session ${FIRST_ID}` }));
+    expect(onInspectSession).toHaveBeenCalledWith(FIRST_ID);
   });
 });

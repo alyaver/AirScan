@@ -1,11 +1,16 @@
+import { useState } from "react";
+
 import { ConnectionStatus } from "./components/ConnectionStatus.jsx";
 import { NetworkTable } from "./components/NetworkTable.jsx";
 import { RecordingStatus } from "./components/RecordingStatus.jsx";
 import { RecoveryStatus } from "./components/RecoveryStatus.jsx";
 import { PastSessions } from "./components/PastSessions.jsx";
 import { SessionComparison } from "./components/SessionComparison.jsx";
+import { SessionInspectionContext } from "./sessionInspection.js";
 
 export default function App() {
+  const [sessionToInspectId, setSessionToInspectId] = useState(null);
+
   return (
     <main className="app-shell">
       <header className="app-header">
@@ -34,8 +39,10 @@ export default function App() {
         <RecordingStatus />
         <RecoveryStatus />
       </div>
-      <PastSessions />
-      <SessionComparison />
+      <SessionInspectionContext.Provider value={{ requestedSessionId: sessionToInspectId, requestSessionInspection: setSessionToInspectId }}>
+        <PastSessions />
+        <SessionComparison />
+      </SessionInspectionContext.Provider>
       <NetworkTable />
     </main>
   );

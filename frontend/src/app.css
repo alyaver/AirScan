@@ -759,6 +759,24 @@ td:first-child {
   line-height: 1.45;
 }
 
+.source-session-button {
+  display: inline;
+  margin: 2px 0 0 4px;
+  padding: 0;
+  color: #2d6e9f;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid currentColor;
+  font-size: inherit;
+  line-height: inherit;
+  text-align: left;
+}
+
+.source-session-button:hover,
+.source-session-button:focus-visible {
+  color: #1d5279;
+}
+
 .hidden-network-note {
   display: block;
   margin-top: 3px;

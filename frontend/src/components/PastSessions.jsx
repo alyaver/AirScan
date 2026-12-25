@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { getSession, getSessions } from "../api/client.js";
+import { useSessionInspection } from "../sessionInspection.js";
 
 const INITIAL_INDEX = { sessions: [], issues: [] };
 const LABEL_OPTIONS = ["All labels", "Baseline", "Police Observed", "Unknown"];
@@ -31,6 +32,7 @@ function networkName(ssid) {
 }
 
 export function PastSessions() {
+  const { requestedSessionId } = useSessionInspection();
   const [index, setIndex] = useState(INITIAL_INDEX);
   const [selectedSession, setSelectedSession] = useState(null);
   const [selectedScanId, setSelectedScanId] = useState(null);
@@ -41,6 +43,7 @@ export function PastSessions() {
   const [statusFilter, setStatusFilter] = useState("All statuses");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
+  const detailRef = useRef(null);
 
   async function loadIndex() {
     setError(null);
@@ -79,19 +82,29 @@ export function PastSessions() {
     };
   }, []);
 
-  async function openSession(sessionId) {
+  const openSession = useCallback(async (sessionId) => {
     setError(null);
     setIsLoadingSession(true);
     try {
       const session = await getSession(sessionId);
       setSelectedSession(session);
       setSelectedScanId(session.observations[0]?.scan_id ?? null);
+      detailRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+      detailRef.current?.focus({ preventScroll: true });
     } catch (requestError) {
       setError(requestError.message);
     } finally {
       setIsLoadingSession(false);
     }
-  }
+  }, []);
+
+  useEffect(() => {
+    if (requestedSessionId && selectedSession?.metadata.session_id !== requestedSessionId) {
+      // This request comes from comparison evidence; loading it is the intended external synchronization.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      openSession(requestedSessionId);
+    }
+  }, [openSession, requestedSessionId, selectedSession]);
 
   const selectedObservation = useMemo(
     () => selectedSession?.observations.find((observation) => observation.scan_id === selectedScanId) ?? null,
@@ -192,7 +205,7 @@ export function PastSessions() {
             })}
               </div>
 
-              <div className="session-detail" aria-live="polite">
+              <div className="session-detail" aria-live="polite" ref={detailRef} tabIndex="-1">
             {isLoadingSession ? <p className="empty-state">Loading selected recording…</p> : null}
             {!isLoadingSession && !selectedSession ? (
               <p className="empty-state">Choose a completed session to inspect its scans and captured networks.</p>

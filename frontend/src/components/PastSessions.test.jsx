@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PastSessions } from "./PastSessions.jsx";
+import { SessionInspectionContext } from "../sessionInspection.js";
 
 function jsonResponse(payload, { ok = true, status = 200 } = {}) {
   return { ok, status, json: vi.fn().mockResolvedValue(payload) };
@@ -137,5 +138,44 @@ describe("PastSessions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(screen.getByRole("heading", { name: "Baseline" })).toBeInTheDocument();
     expect(screen.getAllByText("interrupted")).toHaveLength(2);
+  });
+
+  it("opens a requested contributing session for inspection", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({
+        sessions: [{
+          session_id: SESSION_ID,
+          filename: `${SESSION_ID}.json`,
+          label: "Baseline",
+          started_at: "2026-12-11T03:45:35Z",
+          ended_at: "2026-12-11T03:46:05Z",
+          duration_seconds: 30,
+          scan_count: 1,
+          unique_bssid_count: 1,
+          status: "completed",
+          is_temporary: false,
+        }],
+        issues: [],
+      }))
+      .mockResolvedValueOnce(jsonResponse({
+        metadata: {
+          session_id: SESSION_ID,
+          label: "Baseline",
+          notes: "Contributing evidence",
+          started_at: "2026-12-11T03:45:35Z",
+          ended_at: "2026-12-11T03:46:05Z",
+          duration_seconds: 30,
+          scan_count: 1,
+          unique_bssid_count: 1,
+          interruptions: [],
+          status: "completed",
+        },
+        observations: [],
+      }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<SessionInspectionContext.Provider value={{ requestedSessionId: SESSION_ID, requestSessionInspection: vi.fn() }}><PastSessions /></SessionInspectionContext.Provider>);
+
+    expect(await screen.findByText("Contributing evidence")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith(`/api/sessions/${SESSION_ID}`, { headers: { Accept: "application/json" } });
   });
 });
